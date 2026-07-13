@@ -9,6 +9,7 @@ export default function Dashboard({ meta, rev, onOpen }) {
   // 'all' = active inventory (In stock + Assigned + In repair); otherwise a single status.
   const [filter, setFilter] = useState('all')
   const [type, setType] = useState('')
+  const [managementSystem, setManagementSystem] = useState('')
   const [country, setCountry] = useState('')
   const [city, setCity] = useState('')
   const [page, setPage] = useState(0)
@@ -18,7 +19,7 @@ export default function Dashboard({ meta, rev, onOpen }) {
 
   const load = useCallback(async () => {
     const query = {
-      search, type, country, city,
+      search, type, country, city, management_system: managementSystem,
       activeOnly: filter === 'all',
       status: filter === 'all' ? '' : filter,
       limit: PAGE, offset: page * PAGE
@@ -29,10 +30,10 @@ export default function Dashboard({ meta, rev, onOpen }) {
       api.listFacets()
     ])
     setData(d); setCounts(c); setRegions(r)
-  }, [search, filter, type, country, city, page])
+  }, [search, filter, type, managementSystem, country, city, page])
 
   useEffect(() => { load() }, [load, rev])
-  useEffect(() => { setPage(0) }, [search, filter, type, country, city])
+  useEffect(() => { setPage(0) }, [search, filter, type, managementSystem, country, city])
 
   const pick = (key) => setFilter((cur) => (cur === key && key !== 'all' ? 'all' : key))
   const pages = Math.max(1, Math.ceil(data.total / PAGE))
@@ -59,6 +60,10 @@ export default function Dashboard({ meta, rev, onOpen }) {
         <select className="w-type" value={type} onChange={(e) => setType(e.target.value)}>
           <option value="">All types</option>
           {meta.types.map((t) => <option key={t}>{t}</option>)}
+        </select>
+        <select className="w-type" value={managementSystem} onChange={(e) => setManagementSystem(e.target.value)}>
+          <option value="">All management</option>
+          {meta.managementSystems.map((system) => <option key={system}>{system}</option>)}
         </select>
         <select className="w-type" value={country} onChange={(e) => setCountry(e.target.value)}>
           <option value="">All countries</option>
@@ -87,7 +92,7 @@ export default function Dashboard({ meta, rev, onOpen }) {
             {data.rows.map((a) => (
               <tr key={a.id} className="click" onClick={() => onOpen(a.id)}>
                 <td className="mono">{a.serial}</td>
-                <td>{a.type}</td>
+                <td>{a.type}<span className="subvalue">{a.management_system || 'None'}</span></td>
                 <td>{a.make_model || <span className="muted">—</span>}</td>
                 <td>{a.city || <span className="muted">—</span>}</td>
                 <td>{a.country || <span className="muted">—</span>}</td>

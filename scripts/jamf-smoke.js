@@ -1,0 +1,109 @@
+'use strict'
+
+const { app } = require('electron')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const db = require('../electron/db')
+const jamf = require('../electron/jamf')
+
+function assert(condition, message) {
+  if (!condition) throw new Error(`ASSERT FAILED: ${message}`)
+}
+
+function asset(serial, status = 'In stock', user = null, email = null) {
+  const id = db.createAsset({
+    serial, type: 'Laptop', make_model: 'MacBook Pro', city: 'London', country: 'United Kingdom'
+  })
+  if (status === 'Assigned') {
+    db.assign(id, { assignee: user, assignee_email: email, assigned_date: '2026-07-10' })
+  }
+  db._db().prepare(`UPDATE assets SET management_system = 'Jamf' WHERE id = ?`).run(id)
+  return db._db().prepare(`SELECT * FROM assets WHERE id = ?`).get(id)
+}
+
+function track(item, action, values = {}) {
+  return jamf.recordAssetChange({
+    assetId: item.id,
+    serial: item.serial,
+    action,
+    previousUserName: values.previousUserName,
+    previousUserEmail: values.previousUserEmail,
+    appUserName: item.assignee,
+    appUserEmail: item.assignee_email,
+    reason: values.reason || 'Smoke test change',
+    actor: db.getActor(),
+    appStatus: item.status,
+    city: item.city,
+    country: item.country
+  })
+}
+
+app.whenReady().then(() => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'assetflow-jamf-smoke-'))
+  try {
+    db.init(path.join(tmp, 'test.db'), 'Jamf Smoke Engineer')
+
+    const matching = asset('MATCH-1', 'Assigned', 'Asha Khan', 'asha@example.com')
+    track(matching, 'ASSIGN')
+    const mismatch = asset('MISMATCH-1', 'Assigned', 'Ben Foster', 'ben@example.com')
+    track(mismatch, 'ASSIGN')
+    asset('STOCK-1')
+    asset('STOCK-ABSENT-1')
+    asset('MISSING-1', 'Assigned', 'Carl Diaz', 'carl@example.com')
+    const nonJamfId = db.createAsset({
+      serial: 'NOT-JAMF-1', type: 'Laptop', make_model: 'Windows Laptop', city: 'London', country: 'United Kingdom'
+    })
+    db.assign(nonJamfId, {
+      assignee: 'Casey Wood', assignee_email: 'casey@example.com', assigned_date: '2026-07-10'
+    })
+    const returning = asset('RETURN-1', 'Assigned', 'Taylor Green', 'taylor@example.com')
+    db.returnAsset(returning.id, { return_date: '2026-07-11' })
+    assert(db._db().prepare(`SELECT COUNT(*) count FROM jamf_change_requests WHERE serial = 'RETURN-1' AND action = 'REMOVE'`).get().count === 1,
+      'returning a Jamf-managed Mac creates one removal verification')
+
+    const devices = [
+      { serial: 'MATCH-1', userName: 'Asha Khan', userEmail: 'asha@example.com', city: 'London', country: 'United Kingdom' },
+      { serial: 'MISMATCH-1', userName: 'Priya Shah', userEmail: 'priya@example.com', city: 'London', country: 'United Kingdom' },
+      { serial: 'STOCK-1', userName: 'Jordan Lee', userEmail: 'jordan@example.com', city: 'London', country: 'United Kingdom' },
+      { serial: 'JAMF-ONLY-1', userName: 'Morgan Reed', userEmail: 'morgan@example.com', city: 'Berlin', country: 'Germany' }
+    ]
+
+    let overview = jamf.runSyncFromDevices(devices, { source: 'Smoke', actor: db.getActor() })
+    assert(overview.deviceCount === 4, 'snapshot stores four Jamf devices')
+    assert(overview.openCount === 6, 'six distinct review items are open')
+    assert(overview.actionCount === 3, 'three items require action')
+    assert(overview.readyCount === 2, 'matching assignment and removal are ready to close')
+
+    const open = jamf.listNotifications({ status: 'Open' })
+    assert(open.rows.some((row) => row.kind === 'jamf_only' && row.country === 'Germany'), 'Jamf-only item carries country')
+    assert(open.rows.some((row) => row.kind === 'missing_from_jamf'), 'unexpected assigned-device absence is flagged')
+    assert(open.rows.some((row) => row.kind === 'jamf_assignment_for_stock'), 'in-stock conflict is flagged')
+    assert(!open.rows.some((row) => row.serial === 'STOCK-ABSENT-1'), 'an absent in-stock Jamf Mac is normal')
+    assert(!open.rows.some((row) => row.serial === 'NOT-JAMF-1'), 'assets not managed by Jamf are not treated as missing')
+    assert(db._db().prepare("SELECT assignee FROM assets WHERE serial = 'MISMATCH-1'").get().assignee === 'Ben Foster',
+      'read-only sync never changes the AssetFlow assignment')
+    assert(jamf.getManagerSummary().rows.length === 1, 'daily manager summary includes only unresolved engineer change')
+
+    const ready = open.rows.find((row) => row.current_state === 'Ready to close')
+    let reasonRequired = false
+    try { jamf.closeNotification(ready.id, '', db.getActor()) } catch (_error) { reasonRequired = true }
+    assert(reasonRequired, 'closing requires a reason')
+    jamf.closeNotification(ready.id, 'Checked against latest Jamf sync', db.getActor())
+    const closed = jamf.getNotification(ready.id).notification
+    assert(closed.status === 'Closed' && closed.closed_by === 'Jamf Smoke Engineer', 'closure actor is recorded')
+    assert(db._db().prepare(`SELECT COUNT(*) count FROM audit_log WHERE action = 'closed Jamf notification'`).get().count === 1,
+      'notification closure is written to audit trail')
+
+    overview = jamf.runSyncFromDevices(devices, { source: 'Smoke repeat', actor: db.getActor() })
+    assert(overview.openCount === 5, 'repeated sync updates existing items without duplicating them')
+
+    console.log('JAMF SMOKE OK - all assertions passed')
+    app.exit(0)
+  } catch (error) {
+    console.error(error.stack || String(error))
+    app.exit(1)
+  } finally {
+    try { fs.rmSync(tmp, { recursive: true, force: true }) } catch (_error) {}
+  }
+})

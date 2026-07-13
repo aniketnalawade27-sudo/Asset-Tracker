@@ -8,6 +8,7 @@ const { URL } = require('url')
 const { app } = require('electron')
 const db = require('../electron/db')
 const excel = require('../electron/excel')
+const jamf = require('../electron/jamf')
 const { DB_FILE, resolveDataPath } = require('../electron/dataPath')
 const pkg = require('../package.json')
 
@@ -165,6 +166,7 @@ async function handleApi(req, res) {
     meta: () => ({
       statuses: db.STATUSES,
       types: db.TYPES,
+      managementSystems: db.MANAGEMENT_SYSTEMS,
       today: db.today(),
       version: pkg.version,
       mode: 'web',
@@ -181,6 +183,12 @@ async function handleApi(req, res) {
     returnAsset: () => { db.returnAsset(p.id, p.data); return { ok: true } },
     changeStatus: () => { db.changeStatus(p.id, p.status, p.data); return { ok: true } },
     returnToStock: () => { db.returnToStock(p.id, p.data); return { ok: true } },
+    jamfOverview: () => jamf.getOverview(),
+    listJamfNotifications: () => jamf.listNotifications(p || {}),
+    getJamfNotification: () => jamf.getNotification(p),
+    closeJamfNotification: () => jamf.closeNotification(p.id, p.reason, db.getActor()),
+    syncJamf: () => jamf.runConfiguredSync(db.getActor()),
+    jamfManagerSummary: () => jamf.getManagerSummary(),
     confirmImport: () => excel.confirmImport(p),
     confirmAssignedImport: () => excel.confirmAssignedImport(p)
   }

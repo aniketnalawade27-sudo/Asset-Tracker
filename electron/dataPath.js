@@ -27,6 +27,9 @@ function assetCount(dbPath) {
 }
 
 function resolveDataPath(appDataPath) {
+  const configuredPath = String(process.env.ASSETFLOW_DATA_DIR || '').trim()
+  if (configuredPath) return path.resolve(configuredPath)
+
   const candidates = DATA_FOLDERS.map((folder) => {
     const dir = path.join(appDataPath, folder)
     const dbPath = path.join(dir, DB_FILE)

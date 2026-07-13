@@ -108,6 +108,17 @@ app.whenReady().then(() => {
     const tmplPath = path.join(tmp, 'tmpl.xlsx')
     excel.writeTemplate(tmplPath)
     assert(fs.existsSync(tmplPath), 'template written')
+    const tmplBook = XLSX.readFile(tmplPath)
+    const tmplHeaders = XLSX.utils.sheet_to_json(tmplBook.Sheets[tmplBook.SheetNames[0]], { header: 1 })[0]
+    assert(tmplHeaders.includes('Management system (Jamf/Intune/None)'), 'stock template includes management system')
+
+    const assignedTmplPath = path.join(tmp, 'assigned-template.xlsx')
+    excel.writeAssignedTemplate(assignedTmplPath)
+    const assignedTmplBook = XLSX.readFile(assignedTmplPath)
+    const assignedTmplHeaders = XLSX.utils.sheet_to_json(
+      assignedTmplBook.Sheets[assignedTmplBook.SheetNames[0]], { header: 1 }
+    )[0]
+    assert(assignedTmplHeaders.includes('Management system (Jamf/Intune/None)'), 'assigned template includes management system')
 
     // --- bulk import upsert ---
     db.createAsset({ serial: 'IMP-1', type: 'Laptop', make_model: 'Dell 5440', city: 'Paris', country: 'France' })
@@ -166,6 +177,23 @@ app.whenReady().then(() => {
 
     const apAgain = excel.previewAssignedImport(aPath, 'Laptop', 'Monitor')
     assert(apAgain.unchangedCount === 3 && apAgain.reassignCount === 0, 're-importing same assigned sheet is unchanged')
+
+    // Explicit Jamf management on an assigned import is stored and creates a
+    // pending assignment verification for the next read-only Jamf sync.
+    const jamfAssignedPath = path.join(tmp, 'assigned-jamf.xlsx')
+    const jamfAssignedBook = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(jamfAssignedBook, XLSX.utils.aoa_to_sheet([
+      ['User name', 'Mail ID', 'Serial number', 'Day when system is assigned', 'Type', 'Management system'],
+      ['Dina Fox', 'dina@co.com', 'AS-JAMF', '2025-04-01', 'Laptop', 'Jamf']
+    ]), 'Assigned')
+    XLSX.writeFile(jamfAssignedBook, jamfAssignedPath)
+    const jamfAssignedPreview = excel.previewAssignedImport(jamfAssignedPath, 'Laptop', 'Monitor')
+    excel.confirmAssignedImport(jamfAssignedPreview.rows)
+    const jamfAssigned = db._db().prepare("SELECT * FROM assets WHERE serial = 'AS-JAMF'").get()
+    assert(jamfAssigned.management_system === 'Jamf', 'assigned import stores Jamf management system')
+    assert(db._db().prepare(
+      "SELECT COUNT(*) count FROM jamf_change_requests WHERE serial = 'AS-JAMF' AND action = 'ASSIGN'"
+    ).get().count === 1, 'assigned Jamf import creates one verification request')
 
     // reassigning IMP-1 to a different user via import closes the old assignment
     const a2Path = path.join(tmp, 'assigned2.xlsx')

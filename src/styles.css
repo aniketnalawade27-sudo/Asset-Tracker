@@ -86,6 +86,9 @@ label { display: block; font-size: 12.5px; color: var(--text-2); margin-bottom: 
 .nav button.active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
 .content { flex: 1; overflow: auto; padding: 24px 22px 28px; }
 .maxw { max-width: 1180px; margin: 0 auto; }
+.page-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 18px; }
+.page-heading h1 { margin: 0; font-size: 22px; line-height: 1.2; letter-spacing: 0; }
+.page-heading p { margin: 5px 0 0; color: var(--text-2); font-size: 13px; }
 
 /* Cards ------------------------------------------------------------------- */
 .card { background: var(--surface); border: 0.5px solid var(--border); border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow-sm); }
@@ -145,6 +148,61 @@ tbody tr.click:hover { background: var(--surface-3); }
 .empty { text-align: center; color: var(--text-3); padding: 40px 0; }
 .pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; font-size: 13px; color: var(--text-2); }
 
+/* Jamf review ------------------------------------------------------------- */
+.jamf-heading { align-items: center; }
+.integration-strip, .summary-meta {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  background: var(--surface); border: 0.5px solid var(--border);
+  border-radius: var(--radius); margin-bottom: 18px; box-shadow: var(--shadow-sm);
+}
+.integration-strip > div, .summary-meta > div { padding: 13px 15px; min-width: 0; border-right: 0.5px solid var(--border); }
+.integration-strip > div:last-child, .summary-meta > div:last-child { border-right: 0; }
+.integration-strip span, .summary-meta span { display: block; color: var(--text-2); font-size: 11.5px; margin-bottom: 2px; }
+.integration-strip strong, .summary-meta strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.danger-text { color: var(--danger); }
+.inline-alert { border-left: 3px solid var(--danger); background: #fcebeb; color: #791f1f; padding: 9px 12px; margin: -6px 0 16px; }
+.view-tabs { display: flex; gap: 18px; border-bottom: 0.5px solid var(--border); margin-bottom: 14px; }
+.view-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 9px 1px; color: var(--text-2); }
+.view-tabs button.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.view-tabs button span { display: inline-block; min-width: 20px; margin-left: 5px; padding: 0 6px; border-radius: 10px; background: var(--surface-2); font-size: 11px; }
+.jamf-toolbar select { width: 142px; }
+.table-frame { overflow-x: auto; background: var(--surface); border: 0.5px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); }
+.table-frame table { min-width: 1010px; }
+.jamf-table th:nth-child(1) { width: 15%; }
+.jamf-table th:nth-child(2) { width: 20%; }
+.jamf-table th:nth-child(3), .jamf-table th:nth-child(4) { width: 16%; }
+.jamf-table th:nth-child(5) { width: 12%; }
+.jamf-table th:nth-child(6) { width: 13%; }
+.jamf-table td { vertical-align: top; }
+.strong { font-weight: 600; color: var(--text); }
+.subvalue { display: block; color: var(--text-2); font-size: 11.5px; margin-top: 2px; overflow-wrap: anywhere; }
+.row-action { text-align: right; white-space: nowrap; }
+.sync-state { display: inline-block; margin-top: 6px; padding: 2px 7px; border-radius: 10px; font-size: 11px; white-space: nowrap; }
+.sync-state.action { color: #791f1f; background: #fcebeb; }
+.sync-state.ready { color: #085041; background: #e1f5ee; }
+.sync-state.waiting { color: #633806; background: #faeeda; }
+.sync-state.quiet { color: #444441; background: #f1efe8; }
+.notification-detail { color: var(--text-2); margin: 12px 0 15px; }
+.comparison-grid { display: grid; grid-template-columns: 1fr 1fr; border: 0.5px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.comparison-grid > div { padding: 12px 13px; min-width: 0; }
+.comparison-grid > div + div { border-left: 0.5px solid var(--border); }
+.comparison-grid span, .comparison-grid small { display: block; color: var(--text-2); font-size: 11.5px; }
+.comparison-grid strong { display: block; margin: 4px 0 1px; overflow-wrap: anywhere; }
+.review-meta { display: grid; grid-template-columns: 112px 1fr; gap: 5px 10px; margin: 15px 0; font-size: 12.5px; }
+.review-meta dt { color: var(--text-2); }
+.review-meta dd { margin: 0; overflow-wrap: anywhere; }
+.close-reason { margin-top: 15px; }
+.split-actions { justify-content: space-between; }
+.split-actions > span { display: flex; gap: 8px; }
+.closed-record { margin-top: 16px; padding: 11px 12px; background: var(--surface-2); color: var(--text-2); border-radius: var(--radius-sm); }
+.closed-record span { display: block; margin-top: 4px; color: var(--text); }
+.summary-meta { grid-template-columns: 1fr 1.4fr 1fr; margin-bottom: 14px; }
+.manager-table th:nth-child(1) { width: 15%; }
+.manager-table th:nth-child(2), .manager-table th:nth-child(3) { width: 16%; }
+.manager-table th:nth-child(4) { width: 25%; }
+.manager-table th:nth-child(5) { width: 12%; }
+.manager-table td { vertical-align: top; }
+
 @media (max-width: 720px) {
   .topbar { align-items: stretch; flex-direction: column; }
   .brand { min-width: 0; }
@@ -152,4 +210,17 @@ tbody tr.click:hover { background: var(--surface-3); }
   .nav { overflow-x: auto; }
   .nav button { white-space: nowrap; }
   .content { padding: 18px 14px 24px; }
+  .page-heading { align-items: stretch; flex-direction: column; }
+  .page-heading button { width: 100%; }
+  .integration-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .integration-strip > div { border-bottom: 0.5px solid var(--border); }
+  .integration-strip > div:nth-child(2n) { border-right: 0; }
+  .integration-strip > div:last-child { border-bottom: 0; }
+  .summary-meta { grid-template-columns: 1fr; }
+  .summary-meta > div { border-right: 0; border-bottom: 0.5px solid var(--border); }
+  .summary-meta > div:last-child { border-bottom: 0; }
+  .jamf-toolbar > * { width: calc(50% - 4px) !important; min-width: 0 !important; }
+  .jamf-toolbar .grow { width: 100% !important; flex-basis: 100%; }
+  .comparison-grid { grid-template-columns: 1fr; }
+  .comparison-grid > div + div { border-left: 0; border-top: 0.5px solid var(--border); }
 }

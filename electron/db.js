@@ -5,6 +5,7 @@ const fs = require('fs')
 const os = require('os')
 const childProcess = require('child_process')
 const Database = require('better-sqlite3')
+const jamf = require('./jamf')
 
 // ---------------------------------------------------------------------------
 // Constants — the five locked statuses. Keep this list in sync with the UI.
@@ -14,6 +15,7 @@ const STATUSES = ['In stock', 'Assigned', 'In repair', 'Lost/stolen', 'Retired']
 // dashboard "All" card and its default view.
 const ACTIVE_STATUSES = ['In stock', 'Assigned', 'In repair']
 const TYPES = ['Laptop', 'Monitor', 'Printer']
+const MANAGEMENT_SYSTEMS = ['Jamf', 'Intune', 'None']
 
 let db = null
 let actor = 'admin'
@@ -107,6 +109,7 @@ function init(dbPath, actorName) {
   `)
 
   migrate()
+  jamf.init(db)
   return { path: dbPath }
 }
 
@@ -117,6 +120,9 @@ function migrate() {
   if (!cols.includes('city')) db.exec(`ALTER TABLE assets ADD COLUMN city TEXT`)
   if (!cols.includes('country')) db.exec(`ALTER TABLE assets ADD COLUMN country TEXT`)
   if (!cols.includes('assignee_email')) db.exec(`ALTER TABLE assets ADD COLUMN assignee_email TEXT`)
+  if (!cols.includes('management_system')) {
+    db.exec(`ALTER TABLE assets ADD COLUMN management_system TEXT NOT NULL DEFAULT 'None'`)
+  }
   const hcols = db.prepare(`PRAGMA table_info(assignment_history)`).all().map(c => c.name)
   if (!hcols.includes('assignee_email')) db.exec(`ALTER TABLE assignment_history ADD COLUMN assignee_email TEXT`)
   db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_country ON assets(country)`)
@@ -152,7 +158,7 @@ function audit(asset_id, serial, action, field, oldV, newV) {
 // ---------------------------------------------------------------------------
 // Queries
 // ---------------------------------------------------------------------------
-function listAssets({ search = '', status = '', type = '', model = '', country = '', city = '',
+function listAssets({ search = '', status = '', type = '', model = '', country = '', city = '', management_system = '',
                       activeOnly = false, limit = 1000, offset = 0 } = {}) {
   const where = []
   const params = {}
@@ -165,6 +171,7 @@ function listAssets({ search = '', status = '', type = '', model = '', country =
   if (model) { where.push('make_model = @model'); params.model = model }
   if (country) { where.push('country = @country'); params.country = country }
   if (city) { where.push('city = @city'); params.city = city }
+  if (management_system) { where.push('management_system = @management_system'); params.management_system = management_system }
   if (search) {
     where.push('(serial LIKE @q OR assignee LIKE @q OR make_model LIKE @q OR city LIKE @q OR country LIKE @q)')
     params.q = `%${search}%`
@@ -220,17 +227,18 @@ function getAsset(id) {
 // ---------------------------------------------------------------------------
 // Mutations
 // ---------------------------------------------------------------------------
-function createAsset({ serial, type, make_model, onboard_date, notes, city, country }) {
+function createAsset({ serial, type, make_model, onboard_date, notes, city, country, management_system }) {
   serial = (serial || '').trim()
   if (!serial) throw new Error('Serial number is required.')
   type = type || 'Laptop'
+  management_system = MANAGEMENT_SYSTEMS.includes(management_system) ? management_system : 'None'
   const ts = now()
   try {
     const info = db.prepare(
-      `INSERT INTO assets (serial, type, make_model, onboard_date, status, assignee, notes, city, country, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'In stock', NULL, ?, ?, ?, ?, ?)`
+      `INSERT INTO assets (serial, type, make_model, onboard_date, status, assignee, notes, city, country, management_system, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'In stock', NULL, ?, ?, ?, ?, ?, ?)`
     ).run(serial, type, make_model || null, onboard_date || null, notes || null,
-          (city || '').trim() || null, (country || '').trim() || null, ts, ts)
+          (city || '').trim() || null, (country || '').trim() || null, management_system, ts, ts)
     audit(info.lastInsertRowid, serial, 'created', null, null, `${type} · ${make_model || ''}`.trim())
     return info.lastInsertRowid
   } catch (e) {
@@ -244,12 +252,15 @@ function createAsset({ serial, type, make_model, onboard_date, notes, city, coun
 function editAsset(id, fields, reason) {
   const before = db.prepare(`SELECT * FROM assets WHERE id = ?`).get(id)
   if (!before) throw new Error('Asset not found.')
-  const editable = ['serial', 'type', 'make_model', 'onboard_date', 'notes', 'city', 'country']
+  const editable = ['serial', 'type', 'make_model', 'onboard_date', 'notes', 'city', 'country', 'management_system']
   const sets = []
   const params = { id }
   for (const f of editable) {
     if (f in fields && fields[f] !== before[f]) {
       const val = typeof fields[f] === 'string' ? fields[f].trim() : fields[f]
+      if (f === 'management_system' && !MANAGEMENT_SYSTEMS.includes(val)) {
+        throw new Error(`Unknown management system "${val}".`)
+      }
       sets.push(`${f} = @${f}`)
       params[f] = val || null
     }
@@ -304,6 +315,15 @@ function editCurrentAssignment(id, { assignee, assignee_email, assigned_date }, 
       audit(id, a.serial, 'edited assignment', field, oldV, newV)
     }
     if (cleanReason) audit(id, a.serial, 'edit reason', 'reason', null, cleanReason)
+    if (a.management_system === 'Jamf') {
+      jamf.recordAssetChange({
+        assetId: id, serial: a.serial, action: 'ASSIGN',
+        previousUserName: a.assignee, previousUserEmail: a.assignee_email,
+        appUserName: nextAssignee, appUserEmail: nextEmail,
+        reason: cleanReason || 'Current assignment edited', actor,
+        appStatus: 'Assigned', city: a.city, country: a.country
+      })
+    }
   })
   tx()
 }
@@ -328,6 +348,15 @@ function assign(id, { assignee, assignee_email, assigned_date, notes }) {
       .run(assignee, email, now(), id)
     audit(id, a.serial, 'assigned', 'status', a.status, 'Assigned')
     audit(id, a.serial, 'assigned', 'assignee', a.assignee, assignee)
+    if (a.management_system === 'Jamf') {
+      jamf.recordAssetChange({
+        assetId: id, serial: a.serial, action: 'ASSIGN',
+        previousUserName: a.assignee, previousUserEmail: a.assignee_email,
+        appUserName: assignee, appUserEmail: email,
+        reason: notes || 'Device assigned', actor,
+        appStatus: 'Assigned', city: a.city, country: a.country
+      })
+    }
   })
   tx()
 }
@@ -358,6 +387,15 @@ function importAssign(id, { assignee, assignee_email, assigned_date, notes }) {
     ).run(id, assignee, email, d, notes || null, now())
     db.prepare(`UPDATE assets SET status = 'Assigned', assignee = ?, assignee_email = ?, updated_at = ? WHERE id = ?`)
       .run(assignee, email, now(), id)
+    if (a.management_system === 'Jamf') {
+      jamf.recordAssetChange({
+        assetId: id, serial: a.serial, action: 'ASSIGN',
+        previousUserName: a.assignee, previousUserEmail: a.assignee_email,
+        appUserName: assignee, appUserEmail: email,
+        reason: notes || (a.status === 'Assigned' ? 'Device reassigned by import' : 'Device assigned by import'), actor,
+        appStatus: 'Assigned', city: a.city, country: a.country
+      })
+    }
   })
   tx()
 }
@@ -391,6 +429,14 @@ function returnAsset(id, { return_date, notes }) {
       .run(now(), id)
     audit(id, a.serial, 'returned', 'status', a.status, 'In stock')
     audit(id, a.serial, 'returned', 'assignee', a.assignee, null)
+    if (a.management_system === 'Jamf') {
+      jamf.recordAssetChange({
+        assetId: id, serial: a.serial, action: 'REMOVE',
+        previousUserName: a.assignee, previousUserEmail: a.assignee_email,
+        reason: notes || 'Device returned to stock', actor,
+        appStatus: 'In stock', city: a.city, country: a.country
+      })
+    }
   })
   tx()
 }
@@ -414,6 +460,14 @@ function changeStatus(id, newStatus, { notes, date } = {}) {
       .run(newStatus, now(), id)
     audit(id, a.serial, 'status change', 'status', a.status, newStatus)
     if (notes && notes.trim()) audit(id, a.serial, 'note', 'notes', null, notes.trim())
+    if (a.status === 'Assigned' && a.management_system === 'Jamf') {
+      jamf.recordAssetChange({
+        assetId: id, serial: a.serial, action: 'REMOVE',
+        previousUserName: a.assignee, previousUserEmail: a.assignee_email,
+        reason: notes || `Status changed to ${newStatus}`, actor,
+        appStatus: newStatus, city: a.city, country: a.country
+      })
+    }
   })
   tx()
 }
@@ -436,7 +490,7 @@ function returnToStock(id, { notes } = {}) {
 }
 
 module.exports = {
-  STATUSES, ACTIVE_STATUSES, TYPES, today,
+  STATUSES, ACTIVE_STATUSES, TYPES, MANAGEMENT_SYSTEMS, today,
   init, setActor, getActor,
   listAssets, listFacets, counts, getAsset,
   createAsset, editAsset,

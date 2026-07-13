@@ -4,10 +4,11 @@ const XLSX = require('xlsx')
 const db = require('./db')
 
 // Column order used for both the import template and the register export.
-const TEMPLATE_COLUMNS = ['serial', 'type', 'make_model', 'city', 'country', 'onboard_date', 'notes']
+const TEMPLATE_COLUMNS = ['serial', 'type', 'management_system', 'make_model', 'city', 'country', 'onboard_date', 'notes']
 const TEMPLATE_HEADERS = {
   serial: 'Serial number',
   type: 'Type (Laptop/Monitor/Printer)',
+  management_system: 'Management system (Jamf/Intune/None)',
   make_model: 'Make / model',
   city: 'City',
   country: 'Country',
@@ -48,11 +49,18 @@ function normalizeTypeValue(value, fallback) {
   return db.TYPES.find(t => t.toLowerCase() === raw.toLowerCase()) || raw
 }
 
+function normalizeManagementValue(value, fallback = 'None') {
+  const raw = String(value || '').trim()
+  if (!raw) return fallback
+  return db.MANAGEMENT_SYSTEMS.find(system => system.toLowerCase() === raw.toLowerCase()) || raw
+}
+
 // --- Template ---------------------------------------------------------------
 function buildTemplateWorkbook() {
   const example = {
     serial: '5CG1234XYZ',
     type: 'Laptop',
+    management_system: 'Jamf',
     make_model: 'Dell Latitude 7420',
     city: 'London',
     country: 'United Kingdom',
@@ -80,6 +88,7 @@ function normalizeHeader(h) {
   const s = String(h || '').toLowerCase().trim()
   if (s.startsWith('serial')) return 'serial'
   if (s.startsWith('type')) return 'type'
+  if (s.includes('management') || s.includes('mdm')) return 'management_system'
   if (s.startsWith('make') || s.includes('model')) return 'make_model'
   if (s.startsWith('city')) return 'city'
   if (s.startsWith('country')) return 'country'
@@ -103,12 +112,12 @@ function previewImport(filePath) {
 
   // Fields the import may set/update. Status and assignee are deliberately
   // excluded — those are owned by the assign/return workflow.
-  const UPDATABLE = ['type', 'make_model', 'city', 'country', 'onboard_date', 'notes']
+  const UPDATABLE = ['type', 'management_system', 'make_model', 'city', 'country', 'onboard_date', 'notes']
 
   const seenInFile = new Set()
   const existing = new Map()
   for (const a of db._db().prepare(
-    'SELECT id, serial, type, make_model, city, country, onboard_date, notes FROM assets'
+    'SELECT id, serial, type, management_system, make_model, city, country, onboard_date, notes FROM assets'
   ).all()) {
     existing.set(a.serial.toLowerCase(), a)
   }
@@ -121,6 +130,7 @@ function previewImport(filePath) {
     const row = {
       serial: get('serial'),
       type: get('type'),
+      management_system: normalizeManagementValue(get('management_system'), ''),
       make_model: get('make_model'),
       city: get('city'),
       country: get('country'),
@@ -132,6 +142,9 @@ function previewImport(filePath) {
     if (!row.serial) problems.push('missing serial')
     if (row.serial && seenInFile.has(row.serial.toLowerCase())) problems.push('duplicate in file')
     if (row.type && !db.TYPES.includes(row.type)) problems.push(`unknown type "${row.type}"`)
+    if (row.management_system && !db.MANAGEMENT_SYSTEMS.includes(row.management_system)) {
+      problems.push(`unknown management system "${row.management_system}"`)
+    }
     if (row.serial) seenInFile.add(row.serial.toLowerCase())
 
     // Decide what this row will do: error / new / update / unchanged.
@@ -171,7 +184,7 @@ function confirmImport(rows) {
       try {
         if (r.mode === 'new') {
           db.createAsset({
-            serial: r.serial, type: r.type, make_model: r.make_model,
+            serial: r.serial, type: r.type, management_system: r.management_system, make_model: r.make_model,
             city: r.city, country: r.country, onboard_date: r.onboard_date, notes: r.notes
           })
           inserted++
@@ -180,7 +193,7 @@ function confirmImport(rows) {
           if (!ex) continue
           // Pass only the non-empty fields; editAsset diffs and audits each change.
           const fields = {}
-          for (const f of ['type', 'make_model', 'city', 'country', 'onboard_date', 'notes']) {
+          for (const f of ['type', 'management_system', 'make_model', 'city', 'country', 'onboard_date', 'notes']) {
             if (r[f] !== '' && r[f] != null) fields[f] = r[f]
           }
           db.editAsset(ex.id, fields)
@@ -202,7 +215,7 @@ function styleSheet(ws, rows, headers) {
 function exportRegister(filePath, filters) {
   const { rows } = db.listAssets({ ...filters, limit: 1e9, offset: 0 })
   const headers = {
-    serial: 'Serial number', type: 'Type', make_model: 'Make / model',
+    serial: 'Serial number', type: 'Type', management_system: 'Management system', make_model: 'Make / model',
     city: 'City', country: 'Country',
     onboard_date: 'Onboard date', status: 'Status', assignee: 'Assigned to',
     assignee_email: 'Assignee email', notes: 'Notes', updated_at: 'Last updated'
@@ -215,7 +228,7 @@ function exportRegister(filePath, filters) {
   // Summary sheet — reflects the filters that were applied and breaks down only
   // the exported (filtered) rows.
   const labels = {
-    search: 'Search text', status: 'Status', type: 'Type', model: 'Make / model',
+    search: 'Search text', status: 'Status', type: 'Type', management_system: 'Management system', model: 'Make / model',
     country: 'Country', city: 'City', activeOnly: 'Active only'
   }
   const applied = Object.keys(labels)
@@ -279,7 +292,7 @@ function exportHistory(filePath) {
 // One sheet row may carry a primary serial and an additional serial; each
 // becomes its own asset, both assigned to the same user/date.
 const ASSIGNED_COLUMNS = [
-  'user', 'email', 'serial', 'date', 'type', 'make_model', 'city', 'country',
+  'user', 'email', 'serial', 'date', 'type', 'management_system', 'make_model', 'city', 'country',
   'onboard_date', 'notes', 'serial2', 'type2', 'make_model2'
 ]
 const ASSIGNED_HEADERS = {
@@ -288,6 +301,7 @@ const ASSIGNED_HEADERS = {
   serial: 'Serial number',
   date: 'Day when system is assigned',
   type: 'Type (optional)',
+  management_system: 'Management system (Jamf/Intune/None)',
   make_model: 'Make / model',
   city: 'City',
   country: 'Country',
@@ -302,6 +316,7 @@ function writeAssignedTemplate(filePath) {
   const example = {
     user: 'Priya Sharma', email: 'priya.sharma@company.com',
     serial: '5CG1234XYZ', date: '2025-11-02', type: 'Laptop',
+    management_system: 'Jamf',
     make_model: 'Dell Latitude 7420', city: 'Mumbai', country: 'India',
     onboard_date: '2025-10-25', notes: '',
     serial2: 'MON-44521', type2: 'Monitor', make_model2: 'Dell P2422H'
@@ -329,6 +344,7 @@ function normalizeAssignedHeader(h) {
     if (s.startsWith('note')) return 'notes2'
   }
   if (s.includes('mail') || s.includes('email')) return 'email'
+  if (s.includes('management') || s.includes('mdm')) return 'management_system'
   if (s.includes('user') || s.includes('name') || s.includes('employee')) return 'user'
   if (s.includes('serial') || s.includes('asset tag')) return 'serial'
   if (s.startsWith('type') || s.includes('device type')) return 'type'
@@ -355,14 +371,14 @@ function previewAssignedImport(filePath, primaryType, additionalType) {
   const seen = new Set()
   const existing = new Map()
   for (const a of db._db().prepare(
-    'SELECT id, serial, type, make_model, city, country, onboard_date, notes, status, assignee, assignee_email FROM assets'
+    'SELECT id, serial, type, management_system, make_model, city, country, onboard_date, notes, status, assignee, assignee_email FROM assets'
   ).all()) {
     existing.set(a.serial.toLowerCase(), a)
   }
 
   const ptype = db.TYPES.includes(primaryType) ? primaryType : 'Laptop'
   const atype = db.TYPES.includes(additionalType) ? additionalType : 'Monitor'
-  const editable = ['type', 'make_model', 'city', 'country', 'onboard_date', 'notes']
+  const editable = ['type', 'management_system', 'make_model', 'city', 'country', 'onboard_date', 'notes']
   const entries = []
   for (let i = 1; i < raw.length; i++) {
     const r = raw[i]
@@ -377,6 +393,7 @@ function previewAssignedImport(filePath, primaryType, additionalType) {
     }
     const primaryDetails = {
       type: normalizeTypeValue(get('type'), ptype),
+      management_system: normalizeManagementValue(get('management_system'), 'None'),
       make_model: get('make_model'),
       city: shared.city,
       country: shared.country,
@@ -385,6 +402,7 @@ function previewAssignedImport(filePath, primaryType, additionalType) {
     }
     const additionalDetails = {
       type: normalizeTypeValue(get('type2'), atype),
+      management_system: 'None',
       make_model: get('make_model2'),
       city: get('city2') || shared.city,
       country: get('country2') || shared.country,
@@ -392,7 +410,7 @@ function previewAssignedImport(filePath, primaryType, additionalType) {
       notes: get('notes2')
     }
 
-    const addEntry = (serial, details, explicitType) => {
+    const addEntry = (serial, details, explicitType, explicitManagement) => {
       if (!serial) return
       const problems = []
       if (!user) problems.push('missing user name')
@@ -402,12 +420,20 @@ function previewAssignedImport(filePath, primaryType, additionalType) {
       let mode = 'assign-new'
       let currentAssignee = null
       let type = details.type
+      let managementSystem = details.management_system
       const incoming = { ...details }
       if (ex && !explicitType) {
         type = ex.type
         incoming.type = ''
       }
+      if (ex && !explicitManagement) {
+        managementSystem = ex.management_system || 'None'
+        incoming.management_system = ''
+      }
       if (incoming.type && !db.TYPES.includes(incoming.type)) problems.push(`unknown type "${incoming.type}"`)
+      if (incoming.management_system && !db.MANAGEMENT_SYSTEMS.includes(incoming.management_system)) {
+        problems.push(`unknown management system "${incoming.management_system}"`)
+      }
 
       const changes = []
       if (problems.length) {
@@ -426,15 +452,15 @@ function previewAssignedImport(filePath, primaryType, additionalType) {
         else { mode = 'error'; problems.push(`asset is "${ex.status}"`) }
       }
       entries.push({
-        line: i + 1, serial, type, make_model: details.make_model, city: details.city,
+        line: i + 1, serial, type, management_system: managementSystem, make_model: details.make_model, city: details.city,
         country: details.country, onboard_date: details.onboard_date, notes: details.notes,
         assignee: user, email, date: date || '', mode, problems, currentAssignee,
         changes, updateFields: incoming, ok: mode !== 'error'
       })
     }
 
-    addEntry(get('serial'), primaryDetails, !!get('type'))
-    addEntry(get('serial2'), additionalDetails, !!get('type2'))
+    addEntry(get('serial'), primaryDetails, !!get('type'), !!get('management_system'))
+    addEntry(get('serial2'), additionalDetails, !!get('type2'), false)
   }
 
   return {
@@ -461,7 +487,7 @@ function confirmAssignedImport(rows) {
         let id
         if (e.mode === 'assign-new') {
           id = db.createAsset({
-            serial: e.serial, type: e.type, make_model: e.make_model,
+            serial: e.serial, type: e.type, management_system: e.management_system, make_model: e.make_model,
             city: e.city, country: e.country, onboard_date: e.onboard_date, notes: e.notes
           })
           created++
@@ -471,7 +497,7 @@ function confirmAssignedImport(rows) {
           id = row.id
           const fields = {}
           const source = e.updateFields || e
-          for (const f of ['type', 'make_model', 'city', 'country', 'onboard_date', 'notes']) {
+          for (const f of ['type', 'management_system', 'make_model', 'city', 'country', 'onboard_date', 'notes']) {
             if (source[f] !== '' && source[f] != null) fields[f] = source[f]
           }
           if (Object.keys(fields).length) {

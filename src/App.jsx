@@ -5,6 +5,7 @@ import Dashboard from './screens/Dashboard.jsx'
 import AssetDetail from './screens/AssetDetail.jsx'
 import Onboard from './screens/Onboard.jsx'
 import Reports from './screens/Reports.jsx'
+import JamfReview from './screens/JamfReview.jsx'
 import { BRAND } from './branding.js'
 
 export default function App() {
@@ -38,6 +39,7 @@ export default function App() {
             <button className={view === 'dashboard' ? 'active' : ''} onClick={() => go('dashboard')}>Dashboard</button>
             <button className={view === 'onboard' ? 'active' : ''} onClick={() => go('onboard')}>Onboard &amp; import</button>
             <button className={view === 'reports' ? 'active' : ''} onClick={() => go('reports')}>Reports</button>
+            <button className={view === 'jamf' ? 'active' : ''} onClick={() => go('jamf')}>Jamf review</button>
           </div>
         </div>
         <div className="content">
@@ -51,6 +53,8 @@ export default function App() {
               <Onboard meta={meta} onDone={() => { refresh(); go('dashboard') }} />}
             {view === 'reports' &&
               <Reports meta={meta} rev={rev} />}
+            {view === 'jamf' &&
+              <JamfReview rev={rev} onOpenAsset={openAsset} onChanged={refresh} />}
           </div>
         </div>
       </div>

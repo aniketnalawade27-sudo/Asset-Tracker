@@ -5,6 +5,7 @@ const path = require('path')
 const fs = require('fs')
 const db = require('./db')
 const excel = require('./excel')
+const jamf = require('./jamf')
 
 function registerHandlers(getWin) {
   const win = () => getWin()
@@ -13,6 +14,7 @@ function registerHandlers(getWin) {
     meta: () => ({
       statuses: db.STATUSES,
       types: db.TYPES,
+      managementSystems: db.MANAGEMENT_SYSTEMS,
       today: db.today(),
       version: app.getVersion(),
       dbPath: path.join(app.getPath('userData'), 'asset-tracker.db')
@@ -31,6 +33,13 @@ function registerHandlers(getWin) {
     returnAsset: ({ id, data }) => { db.returnAsset(id, data); return { ok: true } },
     changeStatus: ({ id, status, data }) => { db.changeStatus(id, status, data); return { ok: true } },
     returnToStock: ({ id, data }) => { db.returnToStock(id, data); return { ok: true } },
+
+    jamfOverview: () => jamf.getOverview(),
+    listJamfNotifications: (filters) => jamf.listNotifications(filters || {}),
+    getJamfNotification: (id) => jamf.getNotification(id),
+    closeJamfNotification: ({ id, reason }) => jamf.closeNotification(id, reason, db.getActor()),
+    syncJamf: () => jamf.runConfiguredSync(db.getActor()),
+    jamfManagerSummary: () => jamf.getManagerSummary(),
 
     downloadTemplate: async () => {
       const { canceled, filePath } = await dialog.showSaveDialog(win(), {

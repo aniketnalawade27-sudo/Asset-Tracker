@@ -1,3 +1,4 @@
+node_modules
 node_modules/
 dist/
 release/
@@ -7,6 +8,7 @@ assetflow-manager-overview.pdf
 *.log
 .DS_Store
 data/
+.dev-data/
 .claude/
 
 # Local configuration and credentials

@@ -80,11 +80,33 @@ Use **Onboard & import → Bulk import from Excel**.
 - **Assigned devices** is for existing allocation sheets with columns such as
   `User name`, `Mail ID`, `Serial number`, `Day when system is assigned`, and
   `Additional device serial number`. Optional asset-detail columns are also
-  supported: `Type`, `Make / model`, `City`, `Country`, `Onboard date`,
-  `Asset notes`, `Additional device type`, and `Additional device make / model`.
+  supported: `Type`, `Management system`, `Make / model`, `City`, `Country`,
+  `Onboard date`, `Asset notes`, `Additional device type`, and `Additional device make / model`.
   The preview creates missing assets, updates asset details, assigns in-stock
   assets, skips rows already assigned to the same user, and marks other
   already-assigned assets as reassignments.
+
+## Jamf integration preview
+
+The `feature/jamf-integration` branch contains the read-only Jamf workflow up to
+the live credential boundary. It stores Jamf inventory snapshots, compares
+serial/user/email data with AssetFlow, creates a shared review queue, supports
+city/country filtering and prepares the daily manager summary. It never changes
+Jamf or automatically changes AssetFlow inventory.
+
+Run the isolated fixture preview at `http://127.0.0.1:4174`:
+
+```sh
+npx electron scripts/seed-jamf-preview.js
+./scripts/start-jamf-preview.sh
+```
+
+The preview uses `.dev-data/asset-tracker.db`, not the current application
+database. Live connection work intentionally stops until the Jamf server URL,
+API client ID and client secret are available. The Jamf location-field mapping,
+central scheduler/hosting and manager-email delivery settings also need to be
+confirmed before production rollout. Credentials must be supplied through the
+runtime environment and must not be committed to this repository.
 
 ## Environment notes (this machine)
 
@@ -96,7 +118,7 @@ Use **Onboard & import → Bulk import from Excel**.
 ## Project layout
 
 ```
-electron/        Main process: db.js (data + rules), excel.js, handlers.js (IPC)
-src/             React UI: screens/ (Dashboard, AssetDetail, Onboard, Reports)
+electron/        Main process: data rules, Excel, IPC and Jamf review workflow
+src/             React UI, including inventory, imports, reports and Jamf review
 scripts/smoke.js Headless test of the data layer (run via Electron)
 ```

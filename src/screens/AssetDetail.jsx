@@ -45,6 +45,7 @@ export default function AssetDetail({ meta, id, rev, onBack, onChanged }) {
       <dl className="kv card">
         <dt>Serial number</dt><dd className="mono">{a.serial}</dd>
         <dt>Type</dt><dd>{a.type}</dd>
+        <dt>Management system</dt><dd>{a.management_system || 'None'}</dd>
         <dt>Make / model</dt><dd>{a.make_model || <span className="muted">—</span>}</dd>
         <dt>Status</dt><dd><Badge status={a.status} /></dd>
         <dt>Assigned to</dt><dd>{a.assignee || <span className="muted">—</span>}</dd>
@@ -111,6 +112,7 @@ function ActionModal({ action, asset, currentAssignment, meta, onClose, onDone }
   const [notes, setNotes] = useState('')
   const [edit, setEdit] = useState({
     serial: asset.serial, type: asset.type, make_model: asset.make_model || '',
+    management_system: asset.management_system || 'None',
     city: asset.city || '', country: asset.country || '',
     onboard_date: asset.onboard_date || '', notes: asset.notes || ''
   })
@@ -124,7 +126,7 @@ function ActionModal({ action, asset, currentAssignment, meta, onClose, onDone }
   const [busy, setBusy] = useState(false)
 
   const text = (v) => String(v || '').trim()
-  const assetEditChanged = ['serial', 'type', 'make_model', 'city', 'country', 'onboard_date', 'notes']
+  const assetEditChanged = ['serial', 'type', 'management_system', 'make_model', 'city', 'country', 'onboard_date', 'notes']
     .some((k) => text(edit[k]) !== text(asset[k]))
   const assignmentEditChanged = asset.status === 'Assigned' && (
     text(assignmentEdit.assignee) !== text(asset.assignee) ||
@@ -211,6 +213,10 @@ function ActionModal({ action, asset, currentAssignment, meta, onClose, onDone }
       <div className="field"><label>Type</label>
         <select value={edit.type} onChange={(e) => setEdit({ ...edit, type: e.target.value })}>
           {meta.types.map((t) => <option key={t}>{t}</option>)}
+        </select></div>
+      <div className="field"><label>Management system</label>
+        <select value={edit.management_system} onChange={(e) => setEdit({ ...edit, management_system: e.target.value })}>
+          {meta.managementSystems.map((system) => <option key={system}>{system}</option>)}
         </select></div>
       <div className="field"><label>Make / model</label>
         <input value={edit.make_model} onChange={(e) => setEdit({ ...edit, make_model: e.target.value })} /></div>

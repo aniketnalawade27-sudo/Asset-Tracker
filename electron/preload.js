@@ -23,6 +23,13 @@ contextBridge.exposeInMainWorld('api', {
   changeStatus: (id, status, data) => call('changeStatus', { id, status, data }),
   returnToStock: (id, data) => call('returnToStock', { id, data }),
 
+  jamfOverview: () => call('jamfOverview'),
+  listJamfNotifications: (filters) => call('listJamfNotifications', filters),
+  getJamfNotification: (id) => call('getJamfNotification', id),
+  closeJamfNotification: (id, reason) => call('closeJamfNotification', { id, reason }),
+  syncJamf: () => call('syncJamf'),
+  jamfManagerSummary: () => call('jamfManagerSummary'),
+
   downloadTemplate: () => call('downloadTemplate'),
   pickImportFile: () => call('pickImportFile'),
   confirmImport: (rows) => call('confirmImport', rows),

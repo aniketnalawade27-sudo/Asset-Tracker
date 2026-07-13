@@ -5,7 +5,7 @@ import { useToast } from '../components.jsx'
 export default function Onboard({ meta, onDone }) {
   const toast = useToast()
   const [form, setForm] = useState({
-    serial: '', type: 'Laptop', make_model: '', city: '', country: '',
+    serial: '', type: 'Laptop', management_system: 'None', make_model: '', city: '', country: '',
     onboard_date: meta.today, notes: ''
   })
   const [err, setErr] = useState('')
@@ -81,6 +81,10 @@ export default function Onboard({ meta, onDone }) {
           <select value={form.type} onChange={set('type')}>
             {meta.types.map((t) => <option key={t}>{t}</option>)}
           </select></div>
+        <div className="field"><label>Management system</label>
+          <select value={form.management_system} onChange={set('management_system')}>
+            {meta.managementSystems.map((system) => <option key={system}>{system}</option>)}
+          </select></div>
         <div className="field"><label>Make / model</label>
           <input value={form.make_model} onChange={set('make_model')} placeholder="e.g. Dell Latitude 7420" /></div>
         <div style={{ display: 'flex', gap: 10 }}>
@@ -126,12 +130,13 @@ export default function Onboard({ meta, onDone }) {
               </p>
               <div style={{ maxHeight: 260, overflow: 'auto', border: '0.5px solid var(--border)', borderRadius: 7 }}>
                 <table>
-                  <thead><tr><th>Serial</th><th>Type</th><th>Model</th><th>City</th><th>Country</th><th>Action</th></tr></thead>
+                  <thead><tr><th>Serial</th><th>Type</th><th>Management</th><th>Model</th><th>City</th><th>Country</th><th>Action</th></tr></thead>
                   <tbody>
                     {preview.rows.slice(0, 200).map((r, i) => (
                       <tr key={i}>
                         <td className="mono">{r.serial || <span className="muted">—</span>}</td>
                         <td>{r.type || <span className="muted">—</span>}</td>
+                        <td>{r.management_system || 'None'}</td>
                         <td>{r.make_model || <span className="muted">—</span>}</td>
                         <td>{r.city || <span className="muted">—</span>}</td>
                         <td>{r.country || <span className="muted">—</span>}</td>
@@ -193,12 +198,13 @@ export default function Onboard({ meta, onDone }) {
               </p>
               <div style={{ maxHeight: 260, overflow: 'auto', border: '0.5px solid var(--border)', borderRadius: 7 }}>
                 <table>
-                  <thead><tr><th>Serial</th><th>Type</th><th>Model</th><th>Location</th><th>Assign to</th><th>Date</th><th>Action</th></tr></thead>
+                  <thead><tr><th>Serial</th><th>Type</th><th>Management</th><th>Model</th><th>Location</th><th>Assign to</th><th>Date</th><th>Action</th></tr></thead>
                   <tbody>
                     {aPreview.rows.slice(0, 200).map((r, i) => (
                       <tr key={i}>
                         <td className="mono">{r.serial}</td>
                         <td>{r.type}</td>
+                        <td>{r.management_system || 'None'}</td>
                         <td>{r.make_model || <span className="muted">—</span>}</td>
                         <td>
                           {r.city || r.country ? <>

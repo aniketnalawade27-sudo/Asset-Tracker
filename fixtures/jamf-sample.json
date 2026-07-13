@@ -1,0 +1,40 @@
+{
+  "devices": [
+    {
+      "jamfId": "1001",
+      "serial": "AF-MAC-001",
+      "userName": "Asha Khan",
+      "userEmail": "asha.khan@example.com",
+      "model": "MacBook Pro 14-inch",
+      "city": "Manchester",
+      "country": "United Kingdom"
+    },
+    {
+      "jamfId": "1002",
+      "serial": "AF-MAC-002",
+      "userName": "Priya Shah",
+      "userEmail": "priya.shah@example.com",
+      "model": "MacBook Air 13-inch",
+      "city": "London",
+      "country": "United Kingdom"
+    },
+    {
+      "jamfId": "1005",
+      "serial": "AF-MAC-005",
+      "userName": "Jordan Lee",
+      "userEmail": "jordan.lee@example.com",
+      "model": "MacBook Pro 16-inch",
+      "city": "New York",
+      "country": "United States"
+    },
+    {
+      "jamfId": "1099",
+      "serial": "JAMF-ONLY-099",
+      "userName": "Morgan Reed",
+      "userEmail": "morgan.reed@example.com",
+      "model": "MacBook Air 15-inch",
+      "city": "Berlin",
+      "country": "Germany"
+    }
+  ]
+}
