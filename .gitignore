@@ -1,0 +1,27 @@
+node_modules/
+dist/
+release/
+output/
+tmp/
+assetflow-manager-overview.pdf
+*.log
+.DS_Store
+data/
+.claude/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+
+# Local inventory databases
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+
+# Test and coverage output
+coverage/

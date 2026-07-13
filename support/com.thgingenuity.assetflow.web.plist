@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.thgingenuity.assetflow.web</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/aniketnalawade/Asset Tracking App/scripts/start-assetflow-web.sh</string>
+    <string>--no-open</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/aniketnalawade/Asset Tracking App</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>ASSETFLOW_OPEN_BROWSER</key>
+    <string>0</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+
+  <key>StandardOutPath</key>
+  <string>/Users/aniketnalawade/Library/Logs/AssetFlow/launchd.out.log</string>
+
+  <key>StandardErrorPath</key>
+  <string>/Users/aniketnalawade/Library/Logs/AssetFlow/launchd.err.log</string>
+</dict>
+</plist>
