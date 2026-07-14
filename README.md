@@ -125,6 +125,25 @@ This command never prints the client ID, client secret, access token or device
 values. It reports only connection status, token lifetime, inventory count and
 the names of fields available for the city/country mapping decision.
 
+In this Jamf tenant, city and country are not available on computer records.
+AssetFlow therefore keeps its own saved city/country and never overwrites them
+during Jamf sync. A device that exists only in Jamf has no location until an
+engineer adds it to AssetFlow.
+
+Serial number is the comparison key. If Jamf returns more than one record with
+the same serial, AssetFlow safely keeps one current snapshot for that serial and
+reports the duplicate count in the aggregate live-fetch check.
+
+Run the isolated live-data web test at `http://127.0.0.1:4175`:
+
+```sh
+./scripts/start-jamf-live.sh
+```
+
+This uses `.dev-data/live/asset-tracker.db` and cannot modify the stable app's
+database. The local data directory and database are restricted to the current
+macOS user because the Jamf snapshot can contain names and email addresses.
+
 ## Environment notes (this machine)
 
 - Uses **Node 22 LTS** (`/opt/homebrew/opt/node@22`). Node 26 cannot compile the

@@ -58,6 +58,15 @@ app.whenReady().then(() => {
     ].join('\n'))
     assert(parsedEnv.JAMF_CLIENT_ID === 'test-client' && parsedEnv.JAMF_CLIENT_SECRET === 'secret-with-#-character',
       'local env values are parsed as plain text')
+    const mappedComputer = jamfClient.mapComputerInventoryRecord({
+      id: '42',
+      hardware: { serialNumber: 'MAP-1', model: 'MacBook Pro' },
+      userAndLocation: { realname: 'Map User', email: 'map@example.com' }
+    })
+    assert(mappedComputer.serial === 'MAP-1' && mappedComputer.userName === 'Map User',
+      'live Jamf computer fields map to the comparison model')
+    assert(mappedComputer.city === null && mappedComputer.country === null,
+      'live Jamf mapping leaves location owned by AssetFlow')
 
     const matching = asset('MATCH-1', 'Assigned', 'Asha Khan', 'asha@example.com')
     track(matching, 'ASSIGN')

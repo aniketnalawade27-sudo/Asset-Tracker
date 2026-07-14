@@ -61,8 +61,11 @@ function today() {
 // ---------------------------------------------------------------------------
 function init(dbPath, actorName) {
   actor = cleanActorName(actorName) || defaultActorName()
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+  const dbDir = path.dirname(dbPath)
+  fs.mkdirSync(dbDir, { recursive: true, mode: 0o700 })
+  try { fs.chmodSync(dbDir, 0o700) } catch (_error) {}
   db = new Database(dbPath)
+  try { fs.chmodSync(dbPath, 0o600) } catch (_error) {}
   db.pragma('journal_mode = WAL')
   db.pragma('foreign_keys = ON')
 

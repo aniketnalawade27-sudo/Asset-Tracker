@@ -5,6 +5,8 @@ const path = require('path')
 
 const DEFAULT_BASE_URL = 'https://thehutgroup.jamfcloud.com'
 const LOCAL_ENV_PATH = path.join(__dirname, '..', '.env')
+const INVENTORY_PAGE_SIZE = 100
+const MAX_INVENTORY_PAGES = 1000
 
 function parseEnv(contents) {
   const values = {}
@@ -121,23 +123,30 @@ async function requestAccessToken(config = configuration()) {
   }
 }
 
-async function probeComputerInventory(config, token) {
+function computerInventoryUrl(config, page, pageSize) {
   const url = new URL(apiUrl(config.baseUrl, '/api/v1/computers-inventory'))
   for (const section of ['GENERAL', 'HARDWARE', 'USER_AND_LOCATION']) {
     url.searchParams.append('section', section)
   }
-  url.searchParams.set('page', '0')
-  url.searchParams.set('page-size', '1')
+  url.searchParams.set('page', String(page))
+  url.searchParams.set('page-size', String(pageSize))
   url.searchParams.set('sort', 'general.name:asc')
+  return url.toString()
+}
 
-  const response = await request(url.toString(), {
+async function fetchComputerInventoryPage(config, token, page, pageSize) {
+  const response = await request(computerInventoryUrl(config, page, pageSize), {
     headers: {
       Accept: 'application/json',
       Authorization: `${token.tokenType} ${token.accessToken}`
     }
   })
   if (!response.ok) {
-    if (response.status === 401) throw new Error('Jamf access token was not accepted for inventory (HTTP 401).')
+    if (response.status === 401) {
+      const error = new Error('Jamf access token was not accepted for inventory (HTTP 401).')
+      error.status = 401
+      throw error
+    }
     if (response.status === 403) {
       throw new Error('Jamf authentication succeeded, but the API role cannot read computers (HTTP 403).')
     }
@@ -148,6 +157,32 @@ async function probeComputerInventory(config, token) {
   try { payload = await response.json() } catch (_error) {
     throw new Error('Jamf returned an unreadable computer inventory response.')
   }
+  if (!Array.isArray(payload.results)) {
+    throw new Error('Jamf computer inventory response did not include a results list.')
+  }
+  return payload
+}
+
+function mapComputerInventoryRecord(record) {
+  const hardware = record?.hardware || {}
+  const user = record?.userAndLocation || {}
+  const serial = String(hardware.serialNumber || '').trim()
+  if (!serial) return null
+  return {
+    serial,
+    jamfId: record.id == null ? null : String(record.id),
+    userName: String(user.realname || user.username || '').trim() || null,
+    userEmail: String(user.email || '').trim() || null,
+    model: String(hardware.model || '').trim() || null,
+    // Jamf has no city/country fields in this tenant. AssetFlow remains the
+    // source of truth for location, and Jamf-only devices show no location.
+    city: null,
+    country: null
+  }
+}
+
+async function probeComputerInventory(config, token) {
+  const payload = await fetchComputerInventoryPage(config, token, 0, 1)
   const results = Array.isArray(payload.results) ? payload.results : []
   const sample = results[0] || {}
   return {
@@ -156,6 +191,48 @@ async function probeComputerInventory(config, token) {
     hardwareFields: Object.keys(sample.hardware || {}).sort(),
     userAndLocationFields: Object.keys(sample.userAndLocation || {}).sort()
   }
+}
+
+async function fetchLiveInventory(config) {
+  let token = await requestAccessToken(config)
+  const devicesBySerial = new Map()
+  let rawDeviceCount = 0
+  let expectedTotal = null
+
+  for (let page = 0; page < MAX_INVENTORY_PAGES; page++) {
+    let payload
+    try {
+      payload = await fetchComputerInventoryPage(config, token, page, INVENTORY_PAGE_SIZE)
+    } catch (error) {
+      if (error.status !== 401) throw error
+      token = await requestAccessToken(config)
+      payload = await fetchComputerInventoryPage(config, token, page, INVENTORY_PAGE_SIZE)
+    }
+
+    const results = payload.results
+    if (expectedTotal == null && Number.isFinite(Number(payload.totalCount))) {
+      expectedTotal = Number(payload.totalCount)
+    }
+    for (const record of results) {
+      const mapped = mapComputerInventoryRecord(record)
+      if (mapped) {
+        rawDeviceCount++
+        devicesBySerial.set(mapped.serial.toLocaleLowerCase(), mapped)
+      }
+    }
+
+    if (results.length < INVENTORY_PAGE_SIZE || (expectedTotal != null && rawDeviceCount >= expectedTotal)) {
+      const devices = [...devicesBySerial.values()]
+      return {
+        devices,
+        source: 'Jamf Pro',
+        rawDeviceCount,
+        duplicateSerialCount: rawDeviceCount - devices.length
+      }
+    }
+  }
+
+  throw new Error('Jamf inventory exceeded the safe pagination limit.')
 }
 
 async function validateLiveAccess() {
@@ -188,7 +265,7 @@ async function fetchInventory() {
     throw new Error(`Jamf connection is waiting for: ${config.missing.join(', ')}.`)
   }
 
-  throw new Error('Jamf access is ready. Configure the city/country mapping before the first live inventory sync.')
+  return fetchLiveInventory(config)
 }
 
 module.exports = {
@@ -197,6 +274,7 @@ module.exports = {
   parseEnv,
   loadLocalEnv,
   configuration,
+  mapComputerInventoryRecord,
   validateLiveAccess,
   fetchInventory
 }
