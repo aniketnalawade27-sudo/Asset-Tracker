@@ -191,6 +191,10 @@ app.whenReady().then(() => {
     excel.confirmAssignedImport(jamfAssignedPreview.rows)
     const jamfAssigned = db._db().prepare("SELECT * FROM assets WHERE serial = 'AS-JAMF'").get()
     assert(jamfAssigned.management_system === 'Jamf', 'assigned import stores Jamf management system')
+    const blankCountryAssets = db.listAssets({ country: '__blank__' }).rows
+    assert(blankCountryAssets.some((item) => item.serial === 'AS-JAMF') &&
+      blankCountryAssets.every((item) => !String(item.country || '').trim()),
+    'blank-only country filter returns only assets without a country')
     assert(db._db().prepare(
       "SELECT COUNT(*) count FROM jamf_change_requests WHERE serial = 'AS-JAMF' AND action = 'ASSIGN'"
     ).get().count === 1, 'assigned Jamf import creates one verification request')

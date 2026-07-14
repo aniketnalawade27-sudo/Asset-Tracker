@@ -67,6 +67,7 @@ export default function Dashboard({ meta, rev, onOpen }) {
         </select>
         <select className="w-type" value={country} onChange={(e) => setCountry(e.target.value)}>
           <option value="">All countries</option>
+          <option value="__blank__">Blank only</option>
           {regions.countries.map((c) => <option key={c}>{c}</option>)}
         </select>
         <select className="w-type" value={city} onChange={(e) => setCity(e.target.value)}>

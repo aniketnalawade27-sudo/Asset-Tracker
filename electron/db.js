@@ -172,7 +172,11 @@ function listAssets({ search = '', status = '', type = '', model = '', country =
   }
   if (type) { where.push('type = @type'); params.type = type }
   if (model) { where.push('make_model = @model'); params.model = model }
-  if (country) { where.push('country = @country'); params.country = country }
+  if (country === '__blank__') {
+    where.push(`(country IS NULL OR TRIM(country) = '')`)
+  } else if (country) {
+    where.push('country = @country'); params.country = country
+  }
   if (city) { where.push('city = @city'); params.city = city }
   if (management_system) { where.push('management_system = @management_system'); params.management_system = management_system }
   if (search) {
@@ -272,6 +276,7 @@ function previewJamfOnlyImport() {
     unchangedCount: 0,
     errorCount: review,
     reviewCount: review,
+    missingLocationCount: rows.filter((row) => !row.city || !row.country).length,
     applyCount: ready,
     errors: []
   }

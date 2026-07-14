@@ -129,6 +129,8 @@ app.whenReady().then(() => {
     const importPreview = db.previewJamfOnlyImport()
     assert(importPreview.newCount === 1 && importPreview.reviewCount === 1,
       'Jamf-only preview separates complete and incomplete assignment records')
+    assert(importPreview.missingLocationCount === 2,
+      'Jamf-only preview warns about every imported record without a location')
     importPreview.rows.find((row) => row.serial === 'JAMF-ONLY-1').assignee = 'Changed in browser'
     const importResult = db.confirmJamfOnlyImport(importPreview.rows)
     assert(importResult.created === 1 && importResult.assigned === 1 && importResult.review === 1,

@@ -144,6 +144,7 @@ tbody tr.click:hover { background: var(--surface-3); }
   background: #172033; color: #fff; padding: 10px 18px; border-radius: 20px; font-size: 13px; z-index: 80; box-shadow: 0 4px 18px rgba(24, 38, 61, 0.25); }
 .err { color: var(--danger); font-size: 13px; margin-top: 8px; }
 .pill-ok { color: #085041; }
+.pill-warn { color: #854f0b; }
 .pill-bad { color: #a32d2d; }
 .empty { text-align: center; color: var(--text-3); padding: 40px 0; }
 .pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; font-size: 13px; color: var(--text-2); }

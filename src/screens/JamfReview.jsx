@@ -262,6 +262,7 @@ function JamfImportPreview({ preview, importing, onCancel, onConfirm }) {
       </div>
       <p className="import-counts">
         <span className="pill-ok">{preview.newCount} new + assign</span>
+        {preview.missingLocationCount > 0 && <span className="pill-warn">· {preview.missingLocationCount} without location</span>}
         {preview.errorCount > 0 && <span className="pill-bad">· {preview.errorCount} with problems (skipped)</span>}
       </p>
       <div className="jamf-import-table">
