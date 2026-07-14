@@ -115,6 +115,16 @@ project root. AssetFlow loads this file automatically, while explicit runtime
 environment variables take priority. Never add `.env` to Git or share its
 contents in screenshots, logs or chat.
 
+After adding credentials, run a safe authentication and read-permission check:
+
+```sh
+npx electron scripts/jamf-connection-check.js
+```
+
+This command never prints the client ID, client secret, access token or device
+values. It reports only connection status, token lifetime, inventory count and
+the names of fields available for the city/country mapping decision.
+
 ## Environment notes (this machine)
 
 - Uses **Node 22 LTS** (`/opt/homebrew/opt/node@22`). Node 26 cannot compile the
