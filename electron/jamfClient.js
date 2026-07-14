@@ -4,6 +4,37 @@ const fs = require('fs')
 const path = require('path')
 
 const DEFAULT_BASE_URL = 'https://thehutgroup.jamfcloud.com'
+const LOCAL_ENV_PATH = path.join(__dirname, '..', '.env')
+
+function parseEnv(contents) {
+  const values = {}
+  for (const rawLine of String(contents || '').split(/\r?\n/)) {
+    const line = rawLine.trim().replace(/^export\s+/, '')
+    if (!line || line.startsWith('#')) continue
+    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/)
+    if (!match) continue
+    let value = match[2].trim()
+    if (value.length >= 2) {
+      const quote = value[0]
+      if ((quote === '"' || quote === "'") && value.at(-1) === quote) {
+        value = value.slice(1, -1)
+      }
+    }
+    values[match[1]] = value
+  }
+  return values
+}
+
+function loadLocalEnv(filePath = LOCAL_ENV_PATH, environment = process.env) {
+  if (!fs.existsSync(filePath)) return false
+  const values = parseEnv(fs.readFileSync(filePath, 'utf8'))
+  for (const [name, value] of Object.entries(values)) {
+    if (environment[name] == null) environment[name] = value
+  }
+  return true
+}
+
+loadLocalEnv()
 
 function configuration() {
   const fixturePath = String(process.env.ASSETFLOW_JAMF_FIXTURE || '').trim()
@@ -52,4 +83,4 @@ async function fetchInventory() {
   throw new Error('Jamf credentials are present. Live API access must be validated before the first sync.')
 }
 
-module.exports = { DEFAULT_BASE_URL, configuration, fetchInventory }
+module.exports = { DEFAULT_BASE_URL, LOCAL_ENV_PATH, parseEnv, loadLocalEnv, configuration, fetchInventory }

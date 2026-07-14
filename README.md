@@ -110,6 +110,11 @@ scheduler/hosting and manager-email delivery settings also need to be confirmed
 before production rollout. Credentials must be supplied through the runtime
 environment and must not be committed to this repository.
 
+For local testing, put the two credentials in the ignored `.env` file at the
+project root. AssetFlow loads this file automatically, while explicit runtime
+environment variables take priority. Never add `.env` to Git or share its
+contents in screenshots, logs or chat.
+
 ## Environment notes (this machine)
 
 - Uses **Node 22 LTS** (`/opt/homebrew/opt/node@22`). Node 26 cannot compile the

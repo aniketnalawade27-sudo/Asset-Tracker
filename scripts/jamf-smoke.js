@@ -51,6 +51,13 @@ app.whenReady().then(() => {
       'Jamf configuration uses the organization URL by default')
     assert(!clientConfig.missing.includes('Jamf server URL'),
       'only API credentials remain required for authentication')
+    const parsedEnv = jamfClient.parseEnv([
+      '# local credentials',
+      'JAMF_CLIENT_ID=test-client',
+      'JAMF_CLIENT_SECRET="secret-with-#-character"'
+    ].join('\n'))
+    assert(parsedEnv.JAMF_CLIENT_ID === 'test-client' && parsedEnv.JAMF_CLIENT_SECRET === 'secret-with-#-character',
+      'local env values are parsed as plain text')
 
     const matching = asset('MATCH-1', 'Assigned', 'Asha Khan', 'asha@example.com')
     track(matching, 'ASSIGN')
