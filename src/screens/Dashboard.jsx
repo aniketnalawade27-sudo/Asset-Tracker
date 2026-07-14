@@ -116,13 +116,13 @@ export default function Dashboard({ meta, rev, onOpen }) {
           <span>{data.total.toLocaleString()} assets · page {page + 1} of {pages}</span>
           <span className="pager-controls">
             <button className="sm pager-button" title="First page" aria-label="First page"
-              disabled={page === 0} onClick={() => setPage(0)}>|&lt;</button>
+              disabled={page === 0} onClick={() => setPage(0)}><span aria-hidden="true">⏮︎</span></button>
             <button className="sm pager-button" title="Previous page" aria-label="Previous page"
-              disabled={page === 0} onClick={() => setPage((p) => p - 1)}>&lt;</button>
+              disabled={page === 0} onClick={() => setPage((p) => p - 1)}><span aria-hidden="true">◀︎</span></button>
             <button className="sm pager-button" title="Next page" aria-label="Next page"
-              disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)}>&gt;</button>
+              disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)}><span aria-hidden="true">▶︎</span></button>
             <button className="sm pager-button" title="Last page" aria-label="Last page"
-              disabled={page + 1 >= pages} onClick={() => setPage(pages - 1)}>&gt;|</button>
+              disabled={page + 1 >= pages} onClick={() => setPage(pages - 1)}><span aria-hidden="true">⏭︎</span></button>
           </span>
         </div>}
     </div>
