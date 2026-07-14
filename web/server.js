@@ -16,6 +16,12 @@ const ROOT = path.join(__dirname, '..')
 const DIST = path.join(ROOT, 'dist')
 const PORT = Number(process.env.ASSETFLOW_WEB_PORT || process.env.PORT || 4173)
 const HOST = process.env.ASSETFLOW_WEB_HOST || '127.0.0.1'
+const DATA_PATH = resolveDataPath(app.getPath('appData'))
+const WEB_PROFILE_PATH = path.join(DATA_PATH, '.web-profile')
+
+fs.mkdirSync(DATA_PATH, { recursive: true })
+fs.mkdirSync(WEB_PROFILE_PATH, { recursive: true })
+app.setPath('userData', WEB_PROFILE_PATH)
 
 function contentType(filePath) {
   const ext = path.extname(filePath).toLowerCase()
@@ -170,7 +176,7 @@ async function handleApi(req, res) {
       today: db.today(),
       version: pkg.version,
       mode: 'web',
-      dbPath: path.join(app.getPath('userData'), DB_FILE)
+      dbPath: path.join(DATA_PATH, DB_FILE)
     }),
     listAssets: () => db.listAssets(p || {}),
     listFacets: () => db.listFacets(),
@@ -249,7 +255,7 @@ async function handleDownload(req, res, pathname) {
     try { db._db().pragma('wal_checkpoint(TRUNCATE)') } catch (_err) {}
     sendDownload(
       res,
-      path.join(app.getPath('userData'), DB_FILE),
+      path.join(DATA_PATH, DB_FILE),
       `assetflow-backup-${db.today()}.db`,
       'application/octet-stream'
     )
@@ -313,10 +319,7 @@ app.whenReady().then(() => {
     app.dock.hide()
   }
 
-  const dataPath = resolveDataPath(app.getPath('appData'))
-  fs.mkdirSync(dataPath, { recursive: true })
-  app.setPath('userData', dataPath)
-  db.init(path.join(dataPath, DB_FILE))
+  db.init(path.join(DATA_PATH, DB_FILE))
 
   if (!fs.existsSync(path.join(DIST, 'index.html'))) {
     console.error('Missing dist/index.html. Run npm run build first.')
@@ -327,6 +330,6 @@ app.whenReady().then(() => {
   const server = createServer()
   server.listen(PORT, HOST, () => {
     console.log(`AssetFlow web is running at http://${HOST}:${PORT}`)
-    console.log(`Database: ${path.join(dataPath, DB_FILE)}`)
+    console.log(`Database: ${path.join(DATA_PATH, DB_FILE)}`)
   })
 })
