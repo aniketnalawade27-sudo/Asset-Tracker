@@ -400,6 +400,30 @@ function runSyncFromDevices(rawDevices, { source = 'Manual', actor = 'admin' } =
         }
       }
 
+      const archiveReason = 'Issue was not detected in the latest Jamf sync.'
+      const staleNotifications = db.prepare(`
+        SELECT * FROM jamf_notifications
+        WHERE change_request_id IS NULL
+          AND current_state = 'Not detected in latest sync'
+          AND status <> 'Archived'
+      `).all()
+      const archiveNotification = db.prepare(`
+        UPDATE jamf_notifications SET
+          status = 'Archived',
+          closed_at = COALESCE(closed_at, ?),
+          closed_by = COALESCE(closed_by, 'Jamf sync'),
+          close_reason = COALESCE(close_reason, ?)
+        WHERE id = ?
+      `)
+      const auditArchive = db.prepare(`
+        INSERT INTO audit_log (asset_id, serial, actor, action, field, old_value, new_value, at)
+        VALUES (?, ?, 'Jamf sync', 'archived Jamf notification', 'reason', NULL, ?, ?)
+      `)
+      for (const notification of staleNotifications) {
+        archiveNotification.run(startedAt, archiveReason, notification.id)
+        auditArchive.run(notification.asset_id || null, notification.serial, archiveReason, startedAt)
+      }
+
       const openCount = db.prepare(
         `SELECT COUNT(*) count FROM jamf_notifications WHERE status = 'Open'`
       ).get().count
@@ -461,7 +485,7 @@ function listNotifications({
   search = '', status = 'Open', kind = '', country = '', city = '', state = '', limit = 500
 } = {}) {
   ensureReady()
-  const where = []
+  const where = [`n.status <> 'Archived'`]
   const params = { limit }
   if (status && status !== 'All') { where.push('n.status = @status'); params.status = status }
   if (kind) { where.push('n.kind = @kind'); params.kind = kind }

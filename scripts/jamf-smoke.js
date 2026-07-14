@@ -150,6 +150,43 @@ app.whenReady().then(() => {
       `SELECT COUNT(*) count FROM audit_log WHERE asset_id = ? AND action = 'closed Jamf notification'`
     ).get(imported.id).count === 1, 'notification closure is attached to the imported asset audit trail')
 
+    const resolvedAsset = asset('RESOLVED-1', 'Assigned', 'Old User', 'old@example.com')
+    const resolvedDevices = [
+      ...devices,
+      { serial: 'JAMF-INCOMPLETE-1', model: 'MacBook Air', userName: 'No Email User' },
+      { serial: 'RESOLVED-1', userName: 'Current User', userEmail: 'current@example.com' }
+    ]
+    jamf.runSyncFromDevices(resolvedDevices, { source: 'Smoke stale notification', actor: db.getActor() })
+    const staleOriginal = db._db().prepare(`
+      SELECT * FROM jamf_notifications
+      WHERE serial = 'RESOLVED-1' AND kind = 'assignment_mismatch' AND status = 'Open'
+    `).get()
+    assert(staleOriginal, 'a current assignment mismatch creates an open notification')
+
+    db._db().prepare(`
+      UPDATE assets SET assignee = 'Current User', assignee_email = 'current@example.com' WHERE id = ?
+    `).run(resolvedAsset.id)
+    jamf.runSyncFromDevices(resolvedDevices, { source: 'Smoke resolved notification', actor: db.getActor() })
+    const archived = db._db().prepare(`SELECT * FROM jamf_notifications WHERE id = ?`).get(staleOriginal.id)
+    assert(archived.status === 'Archived', 'a mismatch absent from the latest sync is archived automatically')
+    assert(!jamf.listNotifications({ status: 'All' }).rows.some((row) => row.id === staleOriginal.id),
+      'archived notifications are hidden even from the All notification filter')
+    assert(db._db().prepare(`
+      SELECT COUNT(*) count FROM audit_log
+      WHERE asset_id = ? AND action = 'archived Jamf notification'
+    `).get(resolvedAsset.id).count === 1, 'automatic notification cleanup remains in the asset audit trail')
+
+    db._db().prepare(`
+      UPDATE assets SET assignee = 'Old User', assignee_email = 'old@example.com' WHERE id = ?
+    `).run(resolvedAsset.id)
+    jamf.runSyncFromDevices(resolvedDevices, { source: 'Smoke recurring mismatch', actor: db.getActor() })
+    const recurring = db._db().prepare(`
+      SELECT * FROM jamf_notifications
+      WHERE serial = 'RESOLVED-1' AND kind = 'assignment_mismatch' AND status = 'Open'
+    `).get()
+    assert(recurring && recurring.id !== staleOriginal.id,
+      'a mismatch that returns later creates a fresh notification')
+
     console.log('JAMF SMOKE OK - all assertions passed')
     app.exit(0)
   } catch (error) {

@@ -182,7 +182,6 @@ export default function JamfReview({ rev, onOpenAsset, onChanged }) {
             <option>Awaiting sync</option>
             <option>Ready to close</option>
             <option>Review required</option>
-            <option>Not detected in latest sync</option>
           </select>
           <select aria-label="Issue type" value={filters.kind} onChange={(e) => setFilters({ ...filters, kind: e.target.value })}>
             <option value="">All issues</option>
