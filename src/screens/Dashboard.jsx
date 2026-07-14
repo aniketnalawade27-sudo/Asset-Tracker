@@ -114,9 +114,15 @@ export default function Dashboard({ meta, rev, onOpen }) {
       {data.total > PAGE &&
         <div className="pager">
           <span>{data.total.toLocaleString()} assets · page {page + 1} of {pages}</span>
-          <span style={{ display: 'flex', gap: 8 }}>
-            <button className="sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</button>
-            <button className="sm" disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)}>Next</button>
+          <span className="pager-controls">
+            <button className="sm pager-button" title="First page" aria-label="First page"
+              disabled={page === 0} onClick={() => setPage(0)}>|&lt;</button>
+            <button className="sm pager-button" title="Previous page" aria-label="Previous page"
+              disabled={page === 0} onClick={() => setPage((p) => p - 1)}>&lt;</button>
+            <button className="sm pager-button" title="Next page" aria-label="Next page"
+              disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)}>&gt;</button>
+            <button className="sm pager-button" title="Last page" aria-label="Last page"
+              disabled={page + 1 >= pages} onClick={() => setPage(pages - 1)}>&gt;|</button>
           </span>
         </div>}
     </div>

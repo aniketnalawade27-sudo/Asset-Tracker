@@ -148,6 +148,8 @@ tbody tr.click:hover { background: var(--surface-3); }
 .pill-bad { color: #a32d2d; }
 .empty { text-align: center; color: var(--text-3); padding: 40px 0; }
 .pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; font-size: 13px; color: var(--text-2); }
+.pager-controls { display: flex; gap: 6px; }
+.pager-button { width: 34px; min-width: 34px; height: 30px; padding: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; }
 
 /* Jamf review ------------------------------------------------------------- */
 .jamf-heading { align-items: center; }
