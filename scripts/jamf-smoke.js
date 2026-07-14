@@ -122,6 +122,34 @@ app.whenReady().then(() => {
     overview = jamf.runSyncFromDevices(devices, { source: 'Smoke repeat', actor: db.getActor() })
     assert(overview.openCount === 5, 'repeated sync updates existing items without duplicating them')
 
+    jamf.runSyncFromDevices([
+      ...devices,
+      { serial: 'JAMF-INCOMPLETE-1', model: 'MacBook Air', userName: 'No Email User' }
+    ], { source: 'Smoke import preview', actor: db.getActor() })
+    const importPreview = db.previewJamfOnlyImport()
+    assert(importPreview.newCount === 1 && importPreview.reviewCount === 1,
+      'Jamf-only preview separates complete and incomplete assignment records')
+    importPreview.rows.find((row) => row.serial === 'JAMF-ONLY-1').assignee = 'Changed in browser'
+    const importResult = db.confirmJamfOnlyImport(importPreview.rows)
+    assert(importResult.created === 1 && importResult.assigned === 1 && importResult.review === 1,
+      'Jamf-only import creates and assigns only the complete record')
+    const imported = db._db().prepare(`SELECT * FROM assets WHERE serial = 'JAMF-ONLY-1'`).get()
+    assert(imported.status === 'Assigned' && imported.management_system === 'Jamf',
+      'imported Jamf-only Mac is assigned and marked Jamf-managed')
+    assert(imported.assignee === 'Morgan Reed' && imported.assignee_email === 'morgan@example.com',
+      'import uses the current Jamf snapshot instead of editable preview values')
+    assert(imported.city == null && imported.country == null,
+      'Jamf-only import leaves location empty for AssetFlow')
+    assert(db._db().prepare(
+      `SELECT COUNT(*) count FROM jamf_change_requests WHERE serial = 'JAMF-ONLY-1'`
+    ).get().count === 0, 'initial Jamf import does not create a manager change request')
+    assert(db._db().prepare(
+      `SELECT status FROM jamf_notifications WHERE kind = 'jamf_only' AND serial = 'JAMF-ONLY-1' ORDER BY id DESC LIMIT 1`
+    ).get().status === 'Closed', 'successful import closes its Jamf-only notification')
+    assert(db._db().prepare(
+      `SELECT COUNT(*) count FROM audit_log WHERE asset_id = ? AND action = 'closed Jamf notification'`
+    ).get(imported.id).count === 1, 'notification closure is attached to the imported asset audit trail')
+
     console.log('JAMF SMOKE OK - all assertions passed')
     app.exit(0)
   } catch (error) {

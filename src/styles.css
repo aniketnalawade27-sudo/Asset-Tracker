@@ -150,6 +150,7 @@ tbody tr.click:hover { background: var(--surface-3); }
 
 /* Jamf review ------------------------------------------------------------- */
 .jamf-heading { align-items: center; }
+.heading-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .integration-strip, .summary-meta {
   display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
   background: var(--surface); border: 0.5px solid var(--border);
@@ -202,12 +203,25 @@ tbody tr.click:hover { background: var(--surface-3); }
 .manager-table th:nth-child(4) { width: 25%; }
 .manager-table th:nth-child(5) { width: 12%; }
 .manager-table td { vertical-align: top; }
+.jamf-import-preview { margin-top: 4px; }
+.jamf-import-title { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
+.jamf-import-title h2 { margin: 0 0 3px; font-size: 17px; }
+.jamf-import-title p { margin: 0; color: var(--text-2); font-size: 13px; }
+.import-counts { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
+.jamf-import-table { max-height: 430px; overflow: auto; background: var(--surface); border: 0.5px solid var(--border); border-radius: 7px; box-shadow: var(--shadow-sm); }
+.jamf-import-table table { min-width: 1010px; }
+.jamf-import-table td { vertical-align: top; }
+.preview-limit { margin: 7px 0 0; color: var(--text-2); font-size: 12px; }
+.import-actions { display: flex; gap: 8px; margin-top: 12px; }
 
 @media (max-width: 720px) {
   .topbar { align-items: stretch; flex-direction: column; }
   .brand { min-width: 0; }
   .brand-logo { width: 46px; height: 46px; }
   .nav { overflow-x: auto; }
+  .jamf-heading { align-items: stretch; }
+  .heading-actions { justify-content: stretch; }
+  .heading-actions button { flex: 1 1 170px; }
   .nav button { white-space: nowrap; }
   .content { padding: 18px 14px 24px; }
   .page-heading { align-items: stretch; flex-direction: column; }

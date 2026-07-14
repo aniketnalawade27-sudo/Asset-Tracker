@@ -44,6 +44,8 @@ export default function JamfReview({ rev, onOpenAsset, onChanged }) {
   const [selectedId, setSelectedId] = useState(null)
   const [detail, setDetail] = useState(null)
   const [closeReason, setCloseReason] = useState('')
+  const [importPreview, setImportPreview] = useState(null)
+  const [importing, setImporting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const toast = useToast()
@@ -100,6 +102,32 @@ export default function JamfReview({ rev, onOpenAsset, onChanged }) {
     }
   }
 
+  const previewJamfImport = async () => {
+    setBusy(true); setError('')
+    try {
+      setImportPreview(await api.previewJamfOnlyImport())
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const confirmJamfImport = async () => {
+    setImporting(true); setError('')
+    try {
+      const result = await api.confirmJamfOnlyImport(importPreview.rows)
+      setImportPreview(null)
+      await refreshAll()
+      const reviewText = result.review ? `; ${result.review} still need review` : ''
+      toast(`${result.created} Jamf Mac${result.created === 1 ? '' : 's'} imported and assigned${reviewText}`)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setImporting(false)
+    }
+  }
+
   if (!overview) return <p className="muted">Loading...</p>
 
   return (
@@ -111,9 +139,14 @@ export default function JamfReview({ rev, onOpenAsset, onChanged }) {
             ? `Latest inventory checked ${displayTime(overview.lastSync.completed_at)}`
             : 'No Jamf inventory has been checked yet'}</p>
         </div>
-        <button className="primary" disabled={busy || !overview.connection.ready} onClick={sync}>
-          {busy ? 'Syncing...' : 'Sync Jamf'}
-        </button>
+        <div className="heading-actions">
+          <button disabled={busy || importing || !overview.lastSync} onClick={previewJamfImport}>
+            Import Jamf-only Macs
+          </button>
+          <button className="primary" disabled={busy || importing || !overview.connection.ready} onClick={sync}>
+            {busy ? 'Working...' : 'Sync Jamf'}
+          </button>
+        </div>
       </div>
 
       <div className="integration-strip">
@@ -125,7 +158,12 @@ export default function JamfReview({ rev, onOpenAsset, onChanged }) {
       </div>
       {error && <div className="inline-alert">{error}</div>}
 
-      <div className="view-tabs" role="tablist">
+      {importPreview ? <JamfImportPreview
+        preview={importPreview}
+        importing={importing}
+        onCancel={() => setImportPreview(null)}
+        onConfirm={confirmJamfImport}
+      /> : <><div className="view-tabs" role="tablist">
         <button className={tab === 'review' ? 'active' : ''} onClick={() => setTab('review')}>
           Review queue <span>{overview.openCount}</span>
         </button>
@@ -197,7 +235,7 @@ export default function JamfReview({ rev, onOpenAsset, onChanged }) {
           </table>
           {data.rows.length === 0 && <div className="empty">No notifications match these filters.</div>}
         </div>
-      </> : <ManagerSummary summary={summary} />}
+      </> : <ManagerSummary summary={summary} />}</>}
 
       {selectedId && <NotificationModal
         detail={detail}
@@ -210,6 +248,54 @@ export default function JamfReview({ rev, onOpenAsset, onChanged }) {
         onOpenAsset={(id) => { setSelectedId(null); onOpenAsset(id) }}
       />}
     </div>
+  )
+}
+
+function JamfImportPreview({ preview, importing, onCancel, onConfirm }) {
+  const willApply = preview.applyCount ?? preview.newCount
+  return (
+    <section className="jamf-import-preview">
+      <div className="jamf-import-title">
+        <div>
+          <h2>Import Jamf-only Macs</h2>
+          <p>Assignment details come from the latest Jamf sync. Location remains blank.</p>
+        </div>
+      </div>
+      <p className="import-counts">
+        <span className="pill-ok">{preview.newCount} new + assign</span>
+        {preview.errorCount > 0 && <span className="pill-bad">· {preview.errorCount} with problems (skipped)</span>}
+      </p>
+      <div className="jamf-import-table">
+        <table>
+          <thead><tr><th>Serial</th><th>Type</th><th>Management</th><th>Model</th><th>Location</th><th>Assign to</th><th>Date</th><th>Action</th></tr></thead>
+          <tbody>
+            {preview.rows.slice(0, 200).map((row) => <tr key={row.serial}>
+              <td className="mono">{row.serial}</td>
+              <td>{row.type}</td>
+              <td>{row.management_system || 'None'}</td>
+              <td>{row.make_model || <span className="muted">—</span>}</td>
+              <td>{row.city || row.country
+                ? <>{row.city || <span className="muted">—</span>}
+                  {row.country && <div className="subvalue">{row.country}</div>}</>
+                : <span className="muted">—</span>}</td>
+              <td>{row.assignee || <span className="muted">—</span>}
+                {row.email && <div className="subvalue">{row.email}</div>}</td>
+              <td>{row.date || <span className="muted">today</span>}</td>
+              <td>{row.mode === 'assign-new'
+                ? <span className="pill-ok">create &amp; assign</span>
+                : <span className="pill-bad">{row.problems.join(', ')}</span>}</td>
+            </tr>)}
+          </tbody>
+        </table>
+      </div>
+      {preview.rows.length > 200 && <p className="preview-limit">Showing first 200 of {preview.rows.length}.</p>}
+      <div className="import-actions">
+        <button disabled={importing} onClick={onCancel}>Cancel</button>
+        <button className="primary" disabled={importing || willApply === 0} onClick={onConfirm}>
+          {importing ? 'Importing...' : `Apply ${willApply} row${willApply === 1 ? '' : 's'}`}
+        </button>
+      </div>
+    </section>
   )
 }
 

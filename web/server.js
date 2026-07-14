@@ -189,6 +189,8 @@ async function handleApi(req, res) {
     closeJamfNotification: () => jamf.closeNotification(p.id, p.reason, db.getActor()),
     syncJamf: () => jamf.runConfiguredSync(db.getActor()),
     jamfManagerSummary: () => jamf.getManagerSummary(),
+    previewJamfOnlyImport: () => db.previewJamfOnlyImport(),
+    confirmJamfOnlyImport: () => db.confirmJamfOnlyImport(p),
     confirmImport: () => excel.confirmImport(p),
     confirmAssignedImport: () => excel.confirmAssignedImport(p)
   }

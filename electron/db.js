@@ -227,6 +227,56 @@ function getAsset(id) {
   return { asset, history, audit }
 }
 
+function previewJamfOnlyImport() {
+  const importDate = today()
+  const rows = db.prepare(`
+    SELECT j.serial, j.model, j.user_name, j.user_email, n.id notification_id
+    FROM jamf_devices j
+    LEFT JOIN assets a ON a.serial = j.serial COLLATE NOCASE
+    LEFT JOIN jamf_notifications n
+      ON n.serial = j.serial COLLATE NOCASE
+     AND n.kind = 'jamf_only' AND n.status = 'Open'
+    WHERE a.id IS NULL
+    ORDER BY j.serial COLLATE NOCASE
+  `).all().map((device) => {
+    const assignee = String(device.user_name || '').trim()
+    const email = String(device.user_email || '').trim()
+    const problems = []
+    if (!assignee) problems.push('missing user name')
+    if (!email) problems.push('missing user email')
+    return {
+      serial: device.serial,
+      type: 'Laptop',
+      management_system: 'Jamf',
+      make_model: device.model || '',
+      city: '',
+      country: '',
+      assignee,
+      email,
+      date: importDate,
+      mode: problems.length ? 'error' : 'assign-new',
+      problems,
+      notification_id: device.notification_id || null,
+      ok: problems.length === 0
+    }
+  })
+  const ready = rows.filter((row) => row.mode === 'assign-new').length
+  const review = rows.length - ready
+  return {
+    rows,
+    newCount: ready,
+    assignCount: 0,
+    reassignCount: 0,
+    updateCount: 0,
+    detailUpdateCount: 0,
+    unchangedCount: 0,
+    errorCount: review,
+    reviewCount: review,
+    applyCount: ready,
+    errors: []
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Mutations
 // ---------------------------------------------------------------------------
@@ -492,11 +542,81 @@ function returnToStock(id, { notes } = {}) {
   tx()
 }
 
+function confirmJamfOnlyImport(rows) {
+  const requested = Array.isArray(rows) ? rows : []
+  const findAsset = db.prepare(`SELECT id FROM assets WHERE serial = ? COLLATE NOCASE`)
+  const findDevice = db.prepare(`SELECT * FROM jamf_devices WHERE serial = ? COLLATE NOCASE`)
+  const findNotification = db.prepare(`
+    SELECT id FROM jamf_notifications
+    WHERE serial = ? COLLATE NOCASE AND kind = 'jamf_only' AND status = 'Open'
+    ORDER BY id DESC LIMIT 1
+  `)
+  const importDate = today()
+  const assetNote = `Imported from Jamf inventory on ${importDate}.`
+  const assignmentNote = 'Imported from Jamf; original assignment date unavailable.'
+  const closeReason = 'Imported into AssetFlow from the latest Jamf inventory.'
+  let created = 0
+  let assigned = 0
+  let review = 0
+  let skipped = 0
+
+  const applyOne = db.transaction((device) => {
+    const id = createAsset({
+      serial: device.serial,
+      type: 'Laptop',
+      management_system: 'None',
+      make_model: device.model || '',
+      city: '',
+      country: '',
+      onboard_date: '',
+      notes: assetNote
+    })
+    importAssign(id, {
+      assignee: device.user_name,
+      assignee_email: device.user_email,
+      assigned_date: importDate,
+      notes: assignmentNote
+    })
+    editAsset(id, { management_system: 'Jamf' }, closeReason)
+    const notification = findNotification.get(device.serial)
+    if (notification) {
+      db.prepare(`UPDATE jamf_notifications SET asset_id = ? WHERE id = ?`).run(id, notification.id)
+      jamf.closeNotification(notification.id, closeReason, actor)
+    }
+  })
+
+  for (const row of requested) {
+    const serial = String(row?.serial || '').trim()
+    if (!serial || row.mode !== 'assign-new') {
+      if (row?.mode === 'error') review++
+      else skipped++
+      continue
+    }
+    if (findAsset.get(serial)) { skipped++; continue }
+    const device = findDevice.get(serial)
+    if (!device) { skipped++; continue }
+    if (!String(device.user_name || '').trim() || !String(device.user_email || '').trim()) {
+      review++
+      continue
+    }
+    try {
+      applyOne(device)
+      created++
+      assigned++
+    } catch (_error) {
+      skipped++
+    }
+  }
+
+  return { created, assigned, review, skipped }
+}
+
 module.exports = {
   STATUSES, ACTIVE_STATUSES, TYPES, MANAGEMENT_SYSTEMS, today,
   init, setActor, getActor,
-  listAssets, listFacets, counts, getAsset,
+  listAssets, listFacets, counts, getAsset, previewJamfOnlyImport,
   createAsset, editAsset,
   assign, importAssign, editCurrentAssignment, returnAsset, changeStatus, returnToStock,
+  confirmJamfOnlyImport,
   _db: () => db
 }

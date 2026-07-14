@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld('api', {
   closeJamfNotification: (id, reason) => call('closeJamfNotification', { id, reason }),
   syncJamf: () => call('syncJamf'),
   jamfManagerSummary: () => call('jamfManagerSummary'),
+  previewJamfOnlyImport: () => call('previewJamfOnlyImport'),
+  confirmJamfOnlyImport: (rows) => call('confirmJamfOnlyImport', rows),
 
   downloadTemplate: () => call('downloadTemplate'),
   pickImportFile: () => call('pickImportFile'),
