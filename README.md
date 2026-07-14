@@ -47,9 +47,9 @@ starts the local AssetFlow web server first and then opens the browser. You can
 drag this app to the Dock for quick access.
 
 For this Mac, a user LaunchAgent is also installed at
-`~/Library/LaunchAgents/com.thgingenuity.assetflow.web.plist`. It runs the same
-launcher silently at login, so the browser link should work after a restart
-without manually starting the server.
+`~/Library/LaunchAgents/com.thgingenuity.assetflow.web.plist`. macOS runs and
+supervises the web server silently at login, restarting it if it stops, so the
+browser link works without manually starting the server.
 
 ## Where your data lives
 

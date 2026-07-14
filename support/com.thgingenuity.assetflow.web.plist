@@ -8,21 +8,21 @@
 
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/aniketnalawade/Asset Tracking App/scripts/start-assetflow-web.sh</string>
-    <string>--no-open</string>
+    <string>/Users/aniketnalawade/Asset Tracking App/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron</string>
+    <string>/Users/aniketnalawade/Asset Tracking App/web/server.js</string>
   </array>
 
   <key>WorkingDirectory</key>
   <string>/Users/aniketnalawade/Asset Tracking App</string>
 
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>ASSETFLOW_OPEN_BROWSER</key>
-    <string>0</string>
-  </dict>
-
   <key>RunAtLoad</key>
   <true/>
+
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
 
   <key>LimitLoadToSessionType</key>
   <string>Aqua</string>
