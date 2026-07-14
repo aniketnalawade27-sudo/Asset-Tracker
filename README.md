@@ -134,15 +134,19 @@ Serial number is the comparison key. If Jamf returns more than one record with
 the same serial, AssetFlow safely keeps one current snapshot for that serial and
 reports the duplicate count in the aggregate live-fetch check.
 
-Run the isolated live-data web test at `http://127.0.0.1:4175`:
+Prepare a protected test copy of the current AssetFlow database, then run the
+isolated live-data web test at `http://127.0.0.1:4175`:
 
 ```sh
+npx electron scripts/prepare-jamf-live-copy.js
 ./scripts/start-jamf-live.sh
 ```
 
-This uses `.dev-data/live/asset-tracker.db` and cannot modify the stable app's
-database. The local data directory and database are restricted to the current
-macOS user because the Jamf snapshot can contain names and email addresses.
+This uses `.dev-data/live-current/asset-tracker.db` and cannot modify the stable
+app's database. The preparation command opens the stable database read-only and
+refuses to overwrite an existing test copy. The local data directory and
+database are restricted to the current macOS user because the Jamf snapshot can
+contain names and email addresses.
 
 ## Environment notes (this machine)
 
