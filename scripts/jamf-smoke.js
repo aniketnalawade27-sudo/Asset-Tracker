@@ -6,6 +6,7 @@ const os = require('os')
 const path = require('path')
 const db = require('../electron/db')
 const jamf = require('../electron/jamf')
+const jamfClient = require('../electron/jamfClient')
 
 function assert(condition, message) {
   if (!condition) throw new Error(`ASSERT FAILED: ${message}`)
@@ -43,6 +44,13 @@ app.whenReady().then(() => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'assetflow-jamf-smoke-'))
   try {
     db.init(path.join(tmp, 'test.db'), 'Jamf Smoke Engineer')
+    assert(jamfClient.DEFAULT_BASE_URL === 'https://thehutgroup.jamfcloud.com',
+      'organization Jamf URL is configured without storing credentials')
+    const clientConfig = jamfClient.configuration()
+    assert(clientConfig.baseUrl === jamfClient.DEFAULT_BASE_URL,
+      'Jamf configuration uses the organization URL by default')
+    assert(!clientConfig.missing.includes('Jamf server URL'),
+      'only API credentials remain required for authentication')
 
     const matching = asset('MATCH-1', 'Assigned', 'Asha Khan', 'asha@example.com')
     track(matching, 'ASSIGN')

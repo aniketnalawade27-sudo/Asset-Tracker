@@ -3,9 +3,11 @@
 const fs = require('fs')
 const path = require('path')
 
+const DEFAULT_BASE_URL = 'https://thehutgroup.jamfcloud.com'
+
 function configuration() {
   const fixturePath = String(process.env.ASSETFLOW_JAMF_FIXTURE || '').trim()
-  const baseUrl = String(process.env.JAMF_BASE_URL || '').trim().replace(/\/+$/, '')
+  const baseUrl = String(process.env.JAMF_BASE_URL || DEFAULT_BASE_URL).trim().replace(/\/+$/, '')
   const clientId = String(process.env.JAMF_CLIENT_ID || '').trim()
   const clientSecret = String(process.env.JAMF_CLIENT_SECRET || '').trim()
   const missing = []
@@ -50,4 +52,4 @@ async function fetchInventory() {
   throw new Error('Jamf credentials are present. Live API access must be validated before the first sync.')
 }
 
-module.exports = { configuration, fetchInventory }
+module.exports = { DEFAULT_BASE_URL, configuration, fetchInventory }

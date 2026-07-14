@@ -102,11 +102,13 @@ npx electron scripts/seed-jamf-preview.js
 ```
 
 The preview uses `.dev-data/asset-tracker.db`, not the current application
-database. Live connection work intentionally stops until the Jamf server URL,
-API client ID and client secret are available. The Jamf location-field mapping,
-central scheduler/hosting and manager-email delivery settings also need to be
-confirmed before production rollout. Credentials must be supplied through the
-runtime environment and must not be committed to this repository.
+database. The organization Jamf URL is configured as
+`https://thehutgroup.jamfcloud.com`; `JAMF_BASE_URL` can override it for another
+tenant. Live connection work intentionally stops until `JAMF_CLIENT_ID` and
+`JAMF_CLIENT_SECRET` are available. The Jamf location-field mapping, central
+scheduler/hosting and manager-email delivery settings also need to be confirmed
+before production rollout. Credentials must be supplied through the runtime
+environment and must not be committed to this repository.
 
 ## Environment notes (this machine)
 
