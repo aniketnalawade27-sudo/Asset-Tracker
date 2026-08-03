@@ -76,6 +76,23 @@ At the time of this handoff, the protected Jamf test database had 1,242 assets.
 Counts may change through normal user activity, so verify current values rather
 than treating this figure as permanent.
 
+## Original-To-Jamf Recovery Merge
+
+On 2026-08-03, changes made in the original app while the Jamf website was
+unavailable were merged one way into the protected Jamf database. The merge
+updated 18 existing assets, added or corrected their assignment history, and
+copied their original audit entries. It did not replace the database or alter
+Jamf sync runs, snapshots, notifications, or change requests.
+
+The protected pre-merge backups are stored in the ignored directory:
+
+`/Users/aniketnalawade/Asset Tracking App/.worktrees/jamf/.dev-data/backups`
+
+The recovery utility is `scripts/sync-base-to-jamf.js`. It requires an explicit
+separation timestamp and defaults to preview mode. Do not apply it casually or
+use it as continuous two-way synchronization. Stop the Jamf web service, review
+the count-only preview, and obtain user approval before using `--apply`.
+
 ## Build And Test
 
 Run checks from the Jamf development folder:
