@@ -161,8 +161,8 @@ function audit(asset_id, serial, action, field, oldV, newV) {
 // ---------------------------------------------------------------------------
 // Queries
 // ---------------------------------------------------------------------------
-function listAssets({ search = '', status = '', type = '', model = '', country = '', city = '', management_system = '',
-                      activeOnly = false, limit = 1000, offset = 0 } = {}) {
+function assetFilterClause({ search = '', status = '', type = '', model = '', country = '', city = '', management_system = '',
+                             activeOnly = false } = {}) {
   const where = []
   const params = {}
   if (activeOnly) {
@@ -183,26 +183,29 @@ function listAssets({ search = '', status = '', type = '', model = '', country =
     where.push('(serial LIKE @q OR assignee LIKE @q OR make_model LIKE @q OR city LIKE @q OR country LIKE @q)')
     params.q = `%${search}%`
   }
-  const clause = where.length ? `WHERE ${where.join(' AND ')}` : ''
-  params.limit = limit
-  params.offset = offset
+  return { clause: where.length ? `WHERE ${where.join(' AND ')}` : '', params }
+}
+
+function listAssets({ limit = 1000, offset = 0, ...filters } = {}) {
+  const { clause, params } = assetFilterClause(filters)
   const rows = db.prepare(
     `SELECT * FROM assets ${clause} ORDER BY updated_at DESC LIMIT @limit OFFSET @offset`
-  ).all(params)
+  ).all({ ...params, limit, offset })
   const total = db.prepare(`SELECT COUNT(*) n FROM assets ${clause}`).get(params).n
   return { rows, total }
 }
 
-function counts() {
+function counts({ search = '', type = '', model = '', country = '', city = '', management_system = '' } = {}) {
+  const { clause, params } = assetFilterClause({ search, type, model, country, city, management_system })
   const byStatus = Object.fromEntries(STATUSES.map(s => [s, 0]))
-  for (const r of db.prepare(`SELECT status, COUNT(*) n FROM assets GROUP BY status`).all()) {
+  for (const r of db.prepare(`SELECT status, COUNT(*) n FROM assets ${clause} GROUP BY status`).all(params)) {
     byStatus[r.status] = r.n
   }
   const byType = {}
-  for (const r of db.prepare(`SELECT type, COUNT(*) n FROM assets GROUP BY type`).all()) {
+  for (const r of db.prepare(`SELECT type, COUNT(*) n FROM assets ${clause} GROUP BY type`).all(params)) {
     byType[r.type] = r.n
   }
-  const total = db.prepare(`SELECT COUNT(*) n FROM assets`).get().n
+  const total = db.prepare(`SELECT COUNT(*) n FROM assets ${clause}`).get(params).n
   const active = ACTIVE_STATUSES.reduce((s, k) => s + (byStatus[k] || 0), 0)
   return { byStatus, byType, total, active }
 }

@@ -26,7 +26,7 @@ export default function Dashboard({ meta, rev, onOpen }) {
     }
     const [d, c, r] = await Promise.all([
       api.listAssets(query),
-      api.counts(),
+      api.counts({ search, type, country, city, management_system: managementSystem }),
       api.listFacets()
     ])
     setData(d); setCounts(c); setRegions(r)
@@ -37,6 +37,7 @@ export default function Dashboard({ meta, rev, onOpen }) {
 
   const pick = (key) => setFilter((cur) => (cur === key && key !== 'all' ? 'all' : key))
   const pages = Math.max(1, Math.ceil(data.total / PAGE))
+  const hasContextFilters = Boolean(search || type || managementSystem || country || city)
 
   const cards = [
     { key: 'all', label: 'All (active)', num: counts ? counts.active : '–' },
@@ -105,7 +106,7 @@ export default function Dashboard({ meta, rev, onOpen }) {
         </table>
         {data.rows.length === 0 &&
           <div className="empty">
-            {counts && counts.total === 0
+            {counts && counts.total === 0 && !hasContextFilters
               ? 'No assets yet. Go to “Onboard & import” to add your first one.'
               : 'No assets match these filters.'}
           </div>}

@@ -22,7 +22,7 @@ function registerHandlers(getWin) {
 
     listAssets: (f) => db.listAssets(f || {}),
     listFacets: () => db.listFacets(),
-    counts: () => db.counts(),
+    counts: (filters) => db.counts(filters || {}),
     getAsset: (id) => db.getAsset(id),
 
     createAsset: (data) => ({ id: db.createAsset(data) }),

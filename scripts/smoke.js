@@ -175,6 +175,16 @@ app.whenReady().then(() => {
     const extra = db._db().prepare("SELECT * FROM assets WHERE serial='AS-EXTRA'").get()
     assert(extra.type === 'Monitor' && extra.make_model === 'Dell P2422H' && extra.city === 'Mumbai' && extra.country === 'India', 'assigned import creates extra asset with details')
 
+    const indiaCounts = db.counts({ country: 'India' })
+    assert(indiaCounts.total === 3 && indiaCounts.active === 3 && indiaCounts.byStatus.Assigned === 3,
+      'dashboard counts follow the country filter')
+    const ashaCounts = db.counts({ search: 'Asha Khan' })
+    assert(ashaCounts.total === 2 && ashaCounts.byStatus.Assigned === 2,
+      'dashboard counts follow the search filter')
+    const statusIndependentCounts = db.counts({ country: 'India', status: 'In stock', activeOnly: true })
+    assert(statusIndependentCounts.total === 3 && statusIndependentCounts.byStatus.Assigned === 3,
+      'dashboard counts ignore the selected status card')
+
     const apAgain = excel.previewAssignedImport(aPath, 'Laptop', 'Monitor')
     assert(apAgain.unchangedCount === 3 && apAgain.reassignCount === 0, 're-importing same assigned sheet is unchanged')
 
@@ -195,6 +205,12 @@ app.whenReady().then(() => {
     assert(blankCountryAssets.some((item) => item.serial === 'AS-JAMF') &&
       blankCountryAssets.every((item) => !String(item.country || '').trim()),
     'blank-only country filter returns only assets without a country')
+    const blankCountryCounts = db.counts({ country: '__blank__' })
+    assert(blankCountryCounts.total === blankCountryAssets.length,
+      'dashboard counts follow the blank-country filter')
+    const jamfCounts = db.counts({ management_system: 'Jamf' })
+    assert(jamfCounts.total === 1 && jamfCounts.byStatus.Assigned === 1,
+      'dashboard counts follow the management-system filter')
     assert(db._db().prepare(
       "SELECT COUNT(*) count FROM jamf_change_requests WHERE serial = 'AS-JAMF' AND action = 'ASSIGN'"
     ).get().count === 1, 'assigned Jamf import creates one verification request')

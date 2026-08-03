@@ -11,7 +11,7 @@ contextBridge.exposeInMainWorld('api', {
 
   listAssets: (filters) => call('listAssets', filters),
   listFacets: () => call('listFacets'),
-  counts: () => call('counts'),
+  counts: (filters) => call('counts', filters),
   getAsset: (id) => call('getAsset', id),
 
   createAsset: (data) => call('createAsset', data),

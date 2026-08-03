@@ -180,7 +180,7 @@ async function handleApi(req, res) {
     }),
     listAssets: () => db.listAssets(p || {}),
     listFacets: () => db.listFacets(),
-    counts: () => db.counts(),
+    counts: () => db.counts(p || {}),
     getAsset: () => db.getAsset(p),
     createAsset: () => ({ id: db.createAsset(p) }),
     editAsset: () => { db.editAsset(p.id, p.fields, p.reason); return { ok: true } },
