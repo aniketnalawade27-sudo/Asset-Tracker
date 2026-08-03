@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.thgingenuity.assetflow.jamf-web</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/aniketnalawade/Asset Tracking App/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron</string>
+    <string>/Users/aniketnalawade/Asset Tracking App/.worktrees/jamf/web/server.js</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/aniketnalawade/Asset Tracking App/.worktrees/jamf</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>ASSETFLOW_DATA_DIR</key>
+    <string>/Users/aniketnalawade/Asset Tracking App/.worktrees/jamf/.dev-data/live-current</string>
+    <key>ASSETFLOW_WEB_HOST</key>
+    <string>127.0.0.1</string>
+    <key>ASSETFLOW_WEB_PORT</key>
+    <string>4175</string>
+    <key>ASSETFLOW_AUDIT_USER</key>
+    <string>Jamf Live Test Engineer</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+
+  <key>StandardOutPath</key>
+  <string>/Users/aniketnalawade/Library/Logs/AssetFlow/jamf-launchd.out.log</string>
+
+  <key>StandardErrorPath</key>
+  <string>/Users/aniketnalawade/Library/Logs/AssetFlow/jamf-launchd.err.log</string>
+</dict>
+</plist>
