@@ -17,6 +17,12 @@ function value(primary, secondary) {
     {secondary && <span className="subvalue">{secondary}</span>}</>
 }
 
+function jamfAssignment(present, name, email) {
+  if (present === 0) return <span className="muted">Not in Jamf</span>
+  if (!name && !email) return <span className="muted">No assignee, but present in Jamf</span>
+  return value(name, email)
+}
+
 function displayTime(timestamp) {
   if (!timestamp) return 'Not synced'
   const parsed = new Date(timestamp.replace(' ', 'T') + 'Z')
@@ -221,9 +227,7 @@ export default function JamfReview({ rev, onOpenAsset, onChanged }) {
                   <span className="subvalue">{KIND_LABELS[row.kind] || row.kind}</span>
                   <StateBadge state={row.current_state} /></td>
                 <td>{value(row.app_user_name || row.app_status, row.app_user_email)}</td>
-                <td>{row.jamf_present === 0
-                  ? <span className="muted">Not in Jamf</span>
-                  : value(row.jamf_user_name, row.jamf_user_email)}</td>
+                <td>{jamfAssignment(row.jamf_present, row.jamf_user_name, row.jamf_user_email)}</td>
                 <td>{row.city || row.country
                   ? <>{row.city || 'No city'}<span className="subvalue">{row.country || 'No country'}</span></>
                   : <span className="muted">Not available</span>}</td>
@@ -305,6 +309,7 @@ function NotificationModal({
 }) {
   if (!detail) return <Modal title="Review notification" onClose={onClose}><p className="muted">Loading...</p></Modal>
   const item = detail.notification
+  const jamfHasNoAssignee = item.jamf_present !== 0 && !item.jamf_user_name && !item.jamf_user_email
   return (
     <Modal title={item.title} subtitle={`Serial ${item.serial}`} onClose={onClose}>
       <StateBadge state={item.current_state} />
@@ -318,8 +323,10 @@ function NotificationModal({
         </div>
         <div>
           <span>Jamf</span>
-          <strong>{item.jamf_present === 0 ? 'Not in Jamf' : (item.jamf_user_name || 'No assigned user')}</strong>
-          <small>{item.jamf_user_email || 'No email'}</small>
+          <strong>{item.jamf_present === 0
+            ? 'Not in Jamf'
+            : (jamfHasNoAssignee ? 'No assignee, but present in Jamf' : (item.jamf_user_name || 'No assigned user'))}</strong>
+          {!jamfHasNoAssignee && <small>{item.jamf_user_email || 'No email'}</small>}
         </div>
       </div>
 
@@ -366,7 +373,7 @@ function ManagerSummary({ summary }) {
           <tbody>{summary.rows.map((row) => <tr key={row.id}>
             <td><span className="mono strong">{row.serial}</span><span className="subvalue">{row.make_model || 'Mac'}</span></td>
             <td>{row.action === 'REMOVE' ? 'Returned to stock' : value(row.app_user_name, row.app_user_email)}</td>
-            <td>{row.jamf_present === 0 ? 'Not in Jamf' : value(row.jamf_user_name, row.jamf_user_email)}</td>
+            <td>{jamfAssignment(row.jamf_present, row.jamf_user_name, row.jamf_user_email)}</td>
             <td><strong>{row.required_action}</strong><span className="subvalue">{row.reason}</span></td>
             <td>{[row.city, row.country].filter(Boolean).join(', ') || 'Not available'}</td>
             <td>{row.changed_by}<span className="subvalue">{displayTime(row.changed_at)}</span></td>
