@@ -131,10 +131,46 @@ function init(handle) {
     CREATE INDEX IF NOT EXISTS idx_jamf_changes_state
       ON jamf_change_requests(verification_state, closed_at);
   `)
+  db.transaction(() => archiveResolvedNotifications(now()))()
 }
 
 function ensureReady() {
   if (!db) throw new Error('Jamf workflow is not initialized.')
+}
+
+function archiveResolvedNotifications(resolvedAt) {
+  const reason = 'Issue was resolved by the latest Jamf sync.'
+  const notifications = db.prepare(`
+    SELECT * FROM jamf_notifications
+    WHERE status = 'Open' AND current_state = 'Ready to close'
+  `).all()
+  const archiveNotification = db.prepare(`
+    UPDATE jamf_notifications SET
+      status = 'Archived',
+      closed_at = COALESCE(closed_at, ?),
+      closed_by = COALESCE(closed_by, 'Jamf sync'),
+      close_reason = COALESCE(close_reason, ?)
+    WHERE id = ?
+  `)
+  const closeChangeRequest = db.prepare(`
+    UPDATE jamf_change_requests SET
+      closed_at = COALESCE(closed_at, ?),
+      closed_by = COALESCE(closed_by, 'Jamf sync'),
+      close_reason = COALESCE(close_reason, ?)
+    WHERE id = ?
+  `)
+  const auditArchive = db.prepare(`
+    INSERT INTO audit_log (asset_id, serial, actor, action, field, old_value, new_value, at)
+    VALUES (?, ?, 'Jamf sync', 'archived Jamf notification', 'reason', NULL, ?, ?)
+  `)
+  for (const notification of notifications) {
+    archiveNotification.run(resolvedAt, reason, notification.id)
+    if (notification.change_request_id) {
+      closeChangeRequest.run(resolvedAt, reason, notification.change_request_id)
+    }
+    auditArchive.run(notification.asset_id || null, notification.serial, reason, resolvedAt)
+  }
+  return notifications.length
 }
 
 function recordAssetChange({
@@ -423,6 +459,8 @@ function runSyncFromDevices(rawDevices, { source = 'Manual', actor = 'admin' } =
         archiveNotification.run(startedAt, archiveReason, notification.id)
         auditArchive.run(notification.asset_id || null, notification.serial, archiveReason, startedAt)
       }
+
+      archiveResolvedNotifications(startedAt)
 
       const openCount = db.prepare(
         `SELECT COUNT(*) count FROM jamf_notifications WHERE status = 'Open'`

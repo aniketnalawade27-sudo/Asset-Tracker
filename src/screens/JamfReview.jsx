@@ -33,9 +33,7 @@ function displayTime(timestamp) {
 function StateBadge({ state }) {
   const className = state === 'Action required'
     ? 'sync-state action'
-    : state === 'Ready to close'
-      ? 'sync-state ready'
-      : state === 'Awaiting sync'
+    : state === 'Awaiting sync'
         ? 'sync-state waiting'
         : 'sync-state quiet'
   return <span className={className}>{state}</span>
@@ -186,7 +184,6 @@ export default function JamfReview({ rev, onOpenAsset, onChanged }) {
             <option value="">All states</option>
             <option>Action required</option>
             <option>Awaiting sync</option>
-            <option>Ready to close</option>
             <option>Review required</option>
           </select>
           <select aria-label="Issue type" value={filters.kind} onChange={(e) => setFilters({ ...filters, kind: e.target.value })}>

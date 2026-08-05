@@ -95,9 +95,9 @@ app.whenReady().then(() => {
 
     let overview = jamf.runSyncFromDevices(devices, { source: 'Smoke', actor: db.getActor() })
     assert(overview.deviceCount === 4, 'snapshot stores four Jamf devices')
-    assert(overview.openCount === 6, 'six distinct review items are open')
+    assert(overview.openCount === 4, 'only unresolved review items remain open')
     assert(overview.actionCount === 3, 'three items require action')
-    assert(overview.readyCount === 2, 'matching assignment and removal are ready to close')
+    assert(overview.readyCount === 0, 'resolved changes are removed instead of waiting to close')
 
     const open = jamf.listNotifications({ status: 'Open' })
     assert(open.rows.some((row) => row.kind === 'jamf_only' && row.country === 'Germany'), 'Jamf-only item carries country')
@@ -109,18 +109,42 @@ app.whenReady().then(() => {
       'read-only sync never changes the AssetFlow assignment')
     assert(jamf.getManagerSummary().rows.length === 1, 'daily manager summary includes only unresolved engineer change')
 
-    const ready = open.rows.find((row) => row.current_state === 'Ready to close')
-    let reasonRequired = false
-    try { jamf.closeNotification(ready.id, '', db.getActor()) } catch (_error) { reasonRequired = true }
-    assert(reasonRequired, 'closing requires a reason')
-    jamf.closeNotification(ready.id, 'Checked against latest Jamf sync', db.getActor())
-    const closed = jamf.getNotification(ready.id).notification
-    assert(closed.status === 'Closed' && closed.closed_by === 'Jamf Smoke Engineer', 'closure actor is recorded')
-    assert(db._db().prepare(`SELECT COUNT(*) count FROM audit_log WHERE action = 'closed Jamf notification'`).get().count === 1,
-      'notification closure is written to audit trail')
+    assert(!open.rows.some((row) => row.current_state === 'Ready to close'),
+      'resolved change notifications are absent from the review queue')
+    assert(db._db().prepare(`
+      SELECT COUNT(*) count FROM jamf_notifications
+      WHERE kind = 'change_verification' AND status = 'Archived'
+    `).get().count === 2, 'matching assignment and removal notifications are archived automatically')
+    assert(db._db().prepare(`
+      SELECT COUNT(*) count FROM jamf_change_requests
+      WHERE verification_state = 'Confirmed' AND closed_by = 'Jamf sync'
+    `).get().count === 2, 'confirmed change requests are closed automatically')
+    assert(db._db().prepare(`
+      SELECT COUNT(*) count FROM audit_log
+      WHERE action = 'archived Jamf notification'
+        AND new_value = 'Issue was resolved by the latest Jamf sync.'
+    `).get().count === 2, 'automatic resolution remains in the asset audit trail')
+
+    const legacyReady = db._db().prepare(`
+      SELECT * FROM jamf_notifications
+      WHERE kind = 'change_verification' AND status = 'Archived'
+      ORDER BY id LIMIT 1
+    `).get()
+    db._db().prepare(`
+      UPDATE jamf_notifications SET status = 'Open', current_state = 'Ready to close',
+        closed_at = NULL, closed_by = NULL, close_reason = NULL WHERE id = ?
+    `).run(legacyReady.id)
+    db._db().prepare(`
+      UPDATE jamf_change_requests SET closed_at = NULL, closed_by = NULL, close_reason = NULL WHERE id = ?
+    `).run(legacyReady.change_request_id)
+    jamf.init(db._db())
+    assert(db._db().prepare(`SELECT status FROM jamf_notifications WHERE id = ?`).get(legacyReady.id).status === 'Archived',
+      'startup removes resolved notifications left by an older app version')
+    assert(db._db().prepare(`SELECT closed_by FROM jamf_change_requests WHERE id = ?`).get(legacyReady.change_request_id).closed_by === 'Jamf sync',
+      'startup also closes the resolved change request')
 
     overview = jamf.runSyncFromDevices(devices, { source: 'Smoke repeat', actor: db.getActor() })
-    assert(overview.openCount === 5, 'repeated sync updates existing items without duplicating them')
+    assert(overview.openCount === 4, 'repeated sync updates existing items without duplicating them')
 
     jamf.runSyncFromDevices([
       ...devices,

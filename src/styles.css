@@ -191,7 +191,6 @@ tbody tr.click:hover { background: var(--surface-3); }
 .row-action { text-align: right; white-space: nowrap; }
 .sync-state { display: inline-block; margin-top: 6px; padding: 2px 7px; border-radius: 10px; font-size: 11px; white-space: nowrap; }
 .sync-state.action { color: #791f1f; background: #fcebeb; }
-.sync-state.ready { color: #085041; background: #e1f5ee; }
 .sync-state.waiting { color: #633806; background: #faeeda; }
 .sync-state.quiet { color: #444441; background: #f1efe8; }
 .notification-detail { color: var(--text-2); margin: 12px 0 15px; }
