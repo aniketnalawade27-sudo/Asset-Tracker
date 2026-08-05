@@ -221,7 +221,12 @@ export default function JamfReview({ rev, onOpenAsset, onChanged }) {
             </tr></thead>
             <tbody>
               {data.rows.map((row) => <tr key={row.id}>
-                <td><span className="mono strong">{row.serial}</span>
+                <td>{row.asset_id
+                  ? <button type="button" className="asset-serial-link mono strong"
+                    title={`Open asset ${row.serial}`} onClick={() => onOpenAsset(row.asset_id)}>
+                    {row.serial}
+                  </button>
+                  : <span className="mono strong">{row.serial}</span>}
                   <span className="subvalue">{row.make_model || row.type || 'Mac'}</span></td>
                 <td><strong>{row.title}</strong>
                   <span className="subvalue">{KIND_LABELS[row.kind] || row.kind}</span>
