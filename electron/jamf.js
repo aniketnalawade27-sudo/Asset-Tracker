@@ -546,6 +546,10 @@ function listNotifications({
     LEFT JOIN jamf_devices j ON j.serial = n.serial COLLATE NOCASE
     ${clause}
     ORDER BY
+      MIN(CASE n.current_state WHEN 'Action required' THEN 0 WHEN 'Awaiting sync' THEN 1 ELSE 2 END)
+        OVER (PARTITION BY n.serial COLLATE NOCASE),
+      MAX(n.last_checked_at) OVER (PARTITION BY n.serial COLLATE NOCASE) DESC,
+      n.serial COLLATE NOCASE,
       CASE n.current_state WHEN 'Action required' THEN 0 WHEN 'Awaiting sync' THEN 1
                            WHEN 'Ready to close' THEN 2 ELSE 3 END,
       n.last_checked_at DESC, n.id DESC

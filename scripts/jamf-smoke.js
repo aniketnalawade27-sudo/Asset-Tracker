@@ -213,6 +213,17 @@ app.whenReady().then(() => {
     assert(recurring && recurring.id !== staleOriginal.id,
       'a mismatch that returns later creates a fresh notification')
 
+    track(mismatch, 'ASSIGN', { reason: 'Second change for grouping test' })
+    const groupedRows = jamf.listNotifications({ status: 'Open' }).rows
+    const mismatchIndexes = groupedRows
+      .map((row, index) => row.serial === 'MISMATCH-1' ? index : -1)
+      .filter((index) => index >= 0)
+    assert(mismatchIndexes.length === 2 && mismatchIndexes[1] === mismatchIndexes[0] + 1,
+      'multiple notifications for the same device are adjacent')
+    assert(groupedRows[mismatchIndexes[0]].current_state === 'Action required' &&
+      groupedRows[mismatchIndexes[1]].current_state === 'Awaiting sync',
+    'urgent notification appears first within a device group')
+
     console.log('JAMF SMOKE OK - all assertions passed')
     app.exit(0)
   } catch (error) {
