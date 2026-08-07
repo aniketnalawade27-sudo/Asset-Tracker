@@ -39,7 +39,7 @@ function StateBadge({ state }) {
   return <span className={className}>{state}</span>
 }
 
-export default function JamfReview({ rev, onOpenAsset, onChanged }) {
+export default function JamfReview({ rev, onOpenAsset, onReviewJamfOnlyAsset, onChanged }) {
   const [tab, setTab] = useState('review')
   const [overview, setOverview] = useState(null)
   const [data, setData] = useState({ rows: [], facets: { countries: [], cities: [] } })
@@ -223,6 +223,11 @@ export default function JamfReview({ rev, onOpenAsset, onChanged }) {
                     title={`Open asset ${row.serial}`} onClick={() => onOpenAsset(row.asset_id)}>
                     {row.serial}
                   </button>
+                  : row.kind === 'jamf_only'
+                    ? <button type="button" className="asset-serial-link mono strong"
+                      title={`Review and add ${row.serial}`} onClick={() => onReviewJamfOnlyAsset(row)}>
+                      {row.serial}
+                    </button>
                   : <span className="mono strong">{row.serial}</span>}
                   <span className="subvalue">{row.make_model || row.type || 'Mac'}</span></td>
                 <td><strong>{row.title}</strong>

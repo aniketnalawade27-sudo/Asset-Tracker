@@ -42,6 +42,7 @@ function registerHandlers(getWin) {
     jamfManagerSummary: () => jamf.getManagerSummary(),
     previewJamfOnlyImport: () => db.previewJamfOnlyImport(),
     confirmJamfOnlyImport: (rows) => db.confirmJamfOnlyImport(rows),
+    createJamfOnlyAsset: ({ notificationId, data }) => db.createJamfOnlyAsset(notificationId, data),
 
     downloadTemplate: async () => {
       const { canceled, filePath } = await dialog.showSaveDialog(win(), {

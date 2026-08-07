@@ -12,6 +12,7 @@ export default function App() {
   const [meta, setMeta] = useState(null)
   const [view, setView] = useState('dashboard')
   const [selectedId, setSelectedId] = useState(null)
+  const [onboardPrefill, setOnboardPrefill] = useState(null)
   // Bump this to force the dashboard/detail to refetch after a mutation.
   const [rev, setRev] = useState(0)
   const refresh = useCallback(() => setRev((r) => r + 1), [])
@@ -20,6 +21,20 @@ export default function App() {
 
   const openAsset = (id) => { setSelectedId(id); setView('detail') }
   const go = (v) => { setView(v); if (v !== 'detail') setSelectedId(null) }
+  const reviewJamfOnlyAsset = (row) => {
+    setOnboardPrefill({
+      source: 'jamf-only', notification_id: row.id,
+      serial: row.serial, type: row.type || 'Laptop', management_system: 'Jamf',
+      make_model: row.make_model || '', city: row.city || '', country: row.country || '',
+      onboard_date: meta.today, notes: '',
+      assign_now: Boolean(row.jamf_user_name || row.jamf_user_email),
+      assignee: row.jamf_user_name || '', assignee_email: row.jamf_user_email || '',
+      assigned_date: meta.today,
+      assignment_notes: 'Imported from Jamf; original assignment date unavailable.'
+    })
+    setSelectedId(null)
+    setView('onboard')
+  }
 
   if (!meta) return <div className="content"><p className="muted">Loading…</p></div>
 
@@ -37,7 +52,7 @@ export default function App() {
           </div>
           <div className="nav">
             <button className={view === 'dashboard' ? 'active' : ''} onClick={() => go('dashboard')}>Dashboard</button>
-            <button className={view === 'onboard' ? 'active' : ''} onClick={() => go('onboard')}>Onboard &amp; import</button>
+            <button className={view === 'onboard' ? 'active' : ''} onClick={() => { setOnboardPrefill(null); go('onboard') }}>Onboard &amp; import</button>
             <button className={view === 'reports' ? 'active' : ''} onClick={() => go('reports')}>Reports</button>
             <button className={view === 'jamf' ? 'active' : ''} onClick={() => go('jamf')}>Jamf review</button>
           </div>
@@ -50,11 +65,17 @@ export default function App() {
               <AssetDetail meta={meta} id={selectedId} rev={rev}
                 onBack={() => go('dashboard')} onChanged={refresh} />}
             {view === 'onboard' &&
-              <Onboard meta={meta} onDone={() => { refresh(); go('dashboard') }} />}
+              <Onboard meta={meta} initialAsset={onboardPrefill}
+                onCancel={onboardPrefill ? () => { setOnboardPrefill(null); go('jamf') } : null}
+                onDone={(id) => {
+                  refresh(); setOnboardPrefill(null)
+                  if (id) openAsset(id); else go('dashboard')
+                }} />}
             {view === 'reports' &&
               <Reports meta={meta} rev={rev} />}
             {view === 'jamf' &&
-              <JamfReview rev={rev} onOpenAsset={openAsset} onChanged={refresh} />}
+              <JamfReview rev={rev} onOpenAsset={openAsset}
+                onReviewJamfOnlyAsset={reviewJamfOnlyAsset} onChanged={refresh} />}
           </div>
         </div>
       </div>

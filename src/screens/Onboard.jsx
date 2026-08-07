@@ -2,11 +2,13 @@ import React, { useState } from 'react'
 import { api } from '../api.js'
 import { useToast } from '../components.jsx'
 
-export default function Onboard({ meta, onDone }) {
+export default function Onboard({ meta, initialAsset, onDone, onCancel }) {
   const toast = useToast()
+  const jamfReview = initialAsset?.source === 'jamf-only'
   const [form, setForm] = useState({
     serial: '', type: 'Laptop', management_system: 'None', make_model: '', city: '', country: '',
-    onboard_date: meta.today, notes: ''
+    onboard_date: meta.today, notes: '', assign_now: false, assignee: '', assignee_email: '',
+    assigned_date: meta.today, assignment_notes: '', ...initialAsset
   })
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -23,7 +25,15 @@ export default function Onboard({ meta, onDone }) {
 
   const save = async () => {
     setErr(''); setBusy(true)
-    try { await api.createAsset(form); toast('Asset added'); onDone() }
+    try {
+      const result = jamfReview
+        ? await api.createJamfOnlyAsset(initialAsset.notification_id, form)
+        : await api.createAsset(form)
+      toast(jamfReview
+        ? (form.assign_now ? 'Jamf Mac added and assigned' : 'Jamf Mac added in stock')
+        : 'Asset added')
+      onDone(jamfReview ? result?.id : undefined)
+    }
     catch (e) { setErr(e.message); setBusy(false) }
   }
 
@@ -72,11 +82,12 @@ export default function Onboard({ meta, onDone }) {
   }
 
   return (
-    <div className="cols">
+    <div className={jamfReview ? 'cols onboard-review' : 'cols'}>
       <div className="card">
-        <h3 style={{ marginTop: 0 }}>Add a single asset</h3>
+        <h3 style={{ marginTop: 0 }}>{jamfReview ? 'Review and add Jamf Mac' : 'Add a single asset'}</h3>
         <div className="field"><label>Serial number *</label>
-          <input autoFocus value={form.serial} onChange={set('serial')} placeholder="e.g. 5CG1234XYZ" /></div>
+          <input autoFocus={!jamfReview} readOnly={jamfReview} value={form.serial}
+            onChange={set('serial')} placeholder="e.g. 5CG1234XYZ" /></div>
         <div className="field"><label>Type</label>
           <select value={form.type} onChange={set('type')}>
             {meta.types.map((t) => <option key={t}>{t}</option>)}
@@ -97,11 +108,36 @@ export default function Onboard({ meta, onDone }) {
           <input type="date" value={form.onboard_date} onChange={set('onboard_date')} /></div>
         <div className="field"><label>Notes (optional)</label>
           <textarea rows={2} value={form.notes} onChange={set('notes')} /></div>
+        {jamfReview && <>
+          <div className="section-title">Current assignment</div>
+          <label className="check-row">
+            <input type="checkbox" checked={form.assign_now}
+              onChange={(e) => setForm({ ...form, assign_now: e.target.checked })} />
+            Assign this asset to a user
+          </label>
+          {form.assign_now && <>
+            <div className="field"><label>User name *</label>
+              <input value={form.assignee} onChange={set('assignee')} /></div>
+            <div className="field"><label>User email *</label>
+              <input type="email" value={form.assignee_email} onChange={set('assignee_email')} /></div>
+            <div className="field"><label>Assignment date</label>
+              <input type="date" value={form.assigned_date} onChange={set('assigned_date')} /></div>
+            <div className="field"><label>Assignment notes (optional)</label>
+              <textarea rows={2} value={form.assignment_notes} onChange={set('assignment_notes')} /></div>
+          </>}
+        </>}
         {err && !preview && !aPreview && <div className="err">{err}</div>}
-        <button className="primary" disabled={busy} onClick={save}>Save asset</button>
+        <div className="form-actions">
+          {onCancel && <button disabled={busy} onClick={onCancel}>Cancel</button>}
+          <button className="primary" disabled={busy} onClick={save}>
+            {busy ? 'Saving...' : (jamfReview
+              ? (form.assign_now ? 'Add assigned asset' : 'Add in-stock asset')
+              : 'Save asset')}
+          </button>
+        </div>
       </div>
 
-      <div className="card">
+      {!jamfReview && <div className="card">
         <h3 style={{ marginTop: 0 }}>Bulk import from Excel</h3>
         <div className="nav" style={{ marginBottom: 12 }}>
           <button className={bulkMode === 'stock' ? 'active' : ''} onClick={() => switchMode('stock')}>Stock (unassigned)</button>
@@ -243,7 +279,7 @@ export default function Onboard({ meta, onDone }) {
             )
           })()}
         </>}
-      </div>
+      </div>}
     </div>
   )
 }

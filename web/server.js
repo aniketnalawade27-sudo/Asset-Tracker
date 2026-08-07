@@ -197,6 +197,7 @@ async function handleApi(req, res) {
     jamfManagerSummary: () => jamf.getManagerSummary(),
     previewJamfOnlyImport: () => db.previewJamfOnlyImport(),
     confirmJamfOnlyImport: () => db.confirmJamfOnlyImport(p),
+    createJamfOnlyAsset: () => db.createJamfOnlyAsset(p.notificationId, p.data),
     confirmImport: () => excel.confirmImport(p),
     confirmAssignedImport: () => excel.confirmAssignedImport(p)
   }

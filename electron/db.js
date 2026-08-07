@@ -619,12 +619,66 @@ function confirmJamfOnlyImport(rows) {
   return { created, assigned, review, skipped }
 }
 
+function createJamfOnlyAsset(notificationId, data = {}) {
+  const notification = db.prepare(`
+    SELECT * FROM jamf_notifications
+    WHERE id = ? AND kind = 'jamf_only' AND status = 'Open'
+  `).get(notificationId)
+  if (!notification) throw new Error('This Jamf-only notification is no longer open.')
+
+  const device = db.prepare(`SELECT * FROM jamf_devices WHERE serial = ? COLLATE NOCASE`).get(notification.serial)
+  if (!device) throw new Error('This Mac is no longer present in the latest Jamf sync.')
+  if (db.prepare(`SELECT id FROM assets WHERE serial = ? COLLATE NOCASE`).get(notification.serial)) {
+    throw new Error('This serial already exists in AssetFlow. Refresh Jamf review and open the existing asset.')
+  }
+
+  const assignee = String(data.assignee || '').trim()
+  const email = String(data.assignee_email || '').trim()
+  const assignNow = Boolean(data.assign_now)
+  if (assignNow && !assignee) throw new Error('User name is required.')
+  if (assignNow && !email) throw new Error('User email is required.')
+  const managementSystem = MANAGEMENT_SYSTEMS.includes(data.management_system)
+    ? data.management_system
+    : 'Jamf'
+  const importDate = today()
+  const closeReason = 'Reviewed and added from a Jamf-only notification.'
+
+  const apply = db.transaction(() => {
+    const id = createAsset({
+      serial: notification.serial,
+      type: data.type || 'Laptop',
+      management_system: 'None',
+      make_model: String(data.make_model || '').trim(),
+      city: String(data.city || '').trim(),
+      country: String(data.country || '').trim(),
+      onboard_date: data.onboard_date || '',
+      notes: String(data.notes || '').trim() || `Imported from Jamf inventory on ${importDate}.`
+    })
+    if (assignNow) {
+      importAssign(id, {
+        assignee,
+        assignee_email: email,
+        assigned_date: data.assigned_date || importDate,
+        notes: String(data.assignment_notes || '').trim() || 'Imported from Jamf; original assignment date unavailable.'
+      })
+    }
+    if (managementSystem !== 'None') {
+      editAsset(id, { management_system: managementSystem }, closeReason)
+    }
+    db.prepare(`UPDATE jamf_notifications SET asset_id = ? WHERE id = ?`).run(id, notification.id)
+    jamf.closeNotification(notification.id, closeReason, actor)
+    return id
+  })
+
+  return { id: apply() }
+}
+
 module.exports = {
   STATUSES, ACTIVE_STATUSES, TYPES, MANAGEMENT_SYSTEMS, today,
   init, setActor, getActor,
   listAssets, listFacets, counts, getAsset, previewJamfOnlyImport,
   createAsset, editAsset,
   assign, importAssign, editCurrentAssignment, returnAsset, changeStatus, returnToStock,
-  confirmJamfOnlyImport,
+  confirmJamfOnlyImport, createJamfOnlyAsset,
   _db: () => db
 }

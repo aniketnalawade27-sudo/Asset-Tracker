@@ -224,6 +224,45 @@ app.whenReady().then(() => {
       groupedRows[mismatchIndexes[1]].current_state === 'Awaiting sync',
     'urgent notification appears first within a device group')
 
+    const manualNotification = db._db().prepare(`
+      SELECT * FROM jamf_notifications
+      WHERE serial = 'JAMF-INCOMPLETE-1' AND kind = 'jamf_only' AND status = 'Open'
+    `).get()
+    const manualResult = db.createJamfOnlyAsset(manualNotification.id, {
+      type: 'Laptop', management_system: 'Jamf', make_model: 'Reviewed MacBook Air',
+      city: 'Pune', country: 'India', onboard_date: '2026-07-01', notes: 'Reviewed before adding.',
+      assign_now: true,
+      assignee: 'No Email User', assignee_email: 'provided@example.com', assigned_date: '2026-07-15',
+      assignment_notes: 'Assignment reviewed in AssetFlow.'
+    })
+    const manuallyAdded = db._db().prepare(`SELECT * FROM assets WHERE id = ?`).get(manualResult.id)
+    assert(manuallyAdded.serial === 'JAMF-INCOMPLETE-1' && manuallyAdded.status === 'Assigned' &&
+      manuallyAdded.management_system === 'Jamf',
+    'reviewed Jamf-only Mac is created, assigned, and marked as Jamf-managed')
+    assert(manuallyAdded.make_model === 'Reviewed MacBook Air' && manuallyAdded.city === 'Pune' &&
+      manuallyAdded.country === 'India' && manuallyAdded.assignee_email === 'provided@example.com',
+    'reviewed device and user edits are saved')
+    assert(db._db().prepare(`SELECT status FROM jamf_notifications WHERE id = ?`).get(manualNotification.id).status === 'Closed',
+      'saving the reviewed Mac closes its Jamf-only notification')
+    assert(db._db().prepare(`SELECT COUNT(*) count FROM jamf_change_requests WHERE serial = 'JAMF-INCOMPLETE-1'`).get().count === 0,
+      'initial reviewed import does not create a false awaiting-sync change')
+
+    jamf.runSyncFromDevices([
+      ...resolvedDevices,
+      { serial: 'JAMF-UNASSIGNED-1', model: 'MacBook Air' }
+    ], { source: 'Smoke unassigned review', actor: db.getActor() })
+    const unassignedNotification = db._db().prepare(`
+      SELECT * FROM jamf_notifications
+      WHERE serial = 'JAMF-UNASSIGNED-1' AND kind = 'jamf_only' AND status = 'Open'
+    `).get()
+    const unassignedResult = db.createJamfOnlyAsset(unassignedNotification.id, {
+      type: 'Laptop', management_system: 'Jamf', make_model: 'Reviewed unassigned Mac',
+      city: 'London', country: 'United Kingdom', assign_now: false
+    })
+    const unassignedAsset = db._db().prepare(`SELECT * FROM assets WHERE id = ?`).get(unassignedResult.id)
+    assert(unassignedAsset.status === 'In stock' && !unassignedAsset.assignee,
+      'reviewed Jamf-only Mac without a user can be added in stock')
+
     console.log('JAMF SMOKE OK - all assertions passed')
     app.exit(0)
   } catch (error) {
