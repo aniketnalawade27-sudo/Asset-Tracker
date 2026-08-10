@@ -131,7 +131,11 @@ function init(handle) {
     CREATE INDEX IF NOT EXISTS idx_jamf_changes_state
       ON jamf_change_requests(verification_state, closed_at);
   `)
-  db.transaction(() => archiveResolvedNotifications(now()))()
+  db.transaction(() => {
+    const startedAt = now()
+    archiveResolvedNotifications(startedAt)
+    archiveSupersededChangeRequests(startedAt)
+  })()
 }
 
 function ensureReady() {
@@ -173,6 +177,85 @@ function archiveResolvedNotifications(resolvedAt) {
   return notifications.length
 }
 
+function archiveChanges(changes, archivedAt, archivedBy, reason) {
+  if (!changes.length) return 0
+  const closeChange = db.prepare(`
+    UPDATE jamf_change_requests SET
+      verification_state = 'Superseded', verification_message = ?,
+      closed_at = ?, closed_by = ?, close_reason = ?
+    WHERE id = ? AND closed_at IS NULL
+  `)
+  const openNotifications = db.prepare(`
+    SELECT * FROM jamf_notifications
+    WHERE change_request_id = ? AND status = 'Open'
+  `)
+  const archiveNotification = db.prepare(`
+    UPDATE jamf_notifications SET
+      status = 'Archived', closed_at = ?, closed_by = ?, close_reason = ?
+    WHERE id = ?
+  `)
+  const auditArchive = db.prepare(`
+    INSERT INTO audit_log (asset_id, serial, actor, action, field, old_value, new_value, at)
+    VALUES (?, ?, ?, 'archived Jamf notification', 'reason', NULL, ?, ?)
+  `)
+  let archived = 0
+  for (const change of changes) {
+    if (!closeChange.run(reason, archivedAt, archivedBy, reason, change.id).changes) continue
+    for (const notification of openNotifications.all(change.id)) {
+      archiveNotification.run(archivedAt, archivedBy, reason, notification.id)
+      auditArchive.run(
+        notification.asset_id || change.asset_id || null,
+        notification.serial || change.serial,
+        archivedBy,
+        reason,
+        archivedAt
+      )
+    }
+    archived += 1
+  }
+  return archived
+}
+
+function archiveOpenChangesForSerial(serial, archivedAt, archivedBy) {
+  const changes = db.prepare(`
+    SELECT * FROM jamf_change_requests
+    WHERE serial = ? COLLATE NOCASE AND closed_at IS NULL
+    ORDER BY id
+  `).all(serial)
+  return archiveChanges(
+    changes,
+    archivedAt,
+    archivedBy,
+    'Superseded by a newer AssetFlow assignment change.'
+  )
+}
+
+function archiveSupersededChangeRequests(archivedAt) {
+  const candidates = db.prepare(`
+    SELECT c.*, a.status current_app_status,
+      a.assignee current_app_user_name, a.assignee_email current_app_user_email
+    FROM jamf_change_requests c
+    JOIN assets a ON a.id = c.asset_id
+    WHERE c.closed_at IS NULL
+    ORDER BY c.id
+  `).all()
+  const changes = candidates.filter((change) => {
+    if (change.action === 'REMOVE') return change.current_app_status === 'Assigned'
+    return change.current_app_status !== 'Assigned' || !sameIdentity(
+      change.app_user_name,
+      change.app_user_email,
+      change.current_app_user_name,
+      change.current_app_user_email
+    )
+  })
+  return archiveChanges(
+    changes,
+    archivedAt,
+    'AssetFlow',
+    'The pending Jamf check no longer matches the current AssetFlow assignment.'
+  )
+}
+
 function recordAssetChange({
   assetId, serial, action, previousUserName, previousUserEmail,
   appUserName, appUserEmail, reason, actor, appStatus, city, country
@@ -180,6 +263,8 @@ function recordAssetChange({
   ensureReady()
   const ts = now()
   const normalizedAction = action === 'REMOVE' ? 'REMOVE' : 'ASSIGN'
+  const changedBy = clean(actor) || 'admin'
+  archiveOpenChangesForSerial(serial, ts, changedBy)
   const info = db.prepare(`
     INSERT INTO jamf_change_requests (
       asset_id, serial, action, previous_user_name, previous_user_email,
@@ -189,7 +274,7 @@ function recordAssetChange({
     assetId || null, serial, normalizedAction,
     clean(previousUserName), clean(previousUserEmail), clean(appUserName), clean(appUserEmail),
     clean(reason) || (normalizedAction === 'REMOVE' ? 'Device returned to stock' : 'Device assigned'),
-    clean(actor) || 'admin', ts
+    changedBy, ts
   )
 
   const title = normalizedAction === 'REMOVE'
@@ -365,6 +450,8 @@ function runSyncFromDevices(rawDevices, { source = 'Manual', actor = 'admin' } =
           device.model, device.city, device.country, runId, startedAt
         )
       }
+
+      archiveSupersededChangeRequests(startedAt)
 
       db.prepare(`
         UPDATE jamf_notifications

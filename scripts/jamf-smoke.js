@@ -213,10 +213,10 @@ app.whenReady().then(() => {
     assert(recurring && recurring.id !== staleOriginal.id,
       'a mismatch that returns later creates a fresh notification')
 
-    track(mismatch, 'ASSIGN', { reason: 'Second change for grouping test' })
+    track(resolvedAsset, 'ASSIGN', { reason: 'Second change for grouping test' })
     const groupedRows = jamf.listNotifications({ status: 'Open' }).rows
     const mismatchIndexes = groupedRows
-      .map((row, index) => row.serial === 'MISMATCH-1' ? index : -1)
+      .map((row, index) => row.serial === 'RESOLVED-1' ? index : -1)
       .filter((index) => index >= 0)
     assert(mismatchIndexes.length === 2 && mismatchIndexes[1] === mismatchIndexes[0] + 1,
       'multiple notifications for the same device are adjacent')
@@ -262,6 +262,45 @@ app.whenReady().then(() => {
     const unassignedAsset = db._db().prepare(`SELECT * FROM assets WHERE id = ?`).get(unassignedResult.id)
     assert(unassignedAsset.status === 'In stock' && !unassignedAsset.assignee,
       'reviewed Jamf-only Mac without a user can be added in stock')
+
+    const superseded = asset('SUPERSEDED-1', 'Assigned', 'First User', 'first@example.com')
+    db.returnAsset(superseded.id, { return_date: '2026-07-20' })
+    const staleRemoval = db._db().prepare(`
+      SELECT * FROM jamf_change_requests
+      WHERE serial = 'SUPERSEDED-1' AND action = 'REMOVE' ORDER BY id DESC LIMIT 1
+    `).get()
+    db.assign(superseded.id, {
+      assignee: 'Current User', assignee_email: 'current@example.com', assigned_date: '2026-07-21'
+    })
+    assert(db._db().prepare(`SELECT closed_at FROM jamf_change_requests WHERE id = ?`).get(staleRemoval.id).closed_at,
+      'a newer assignment closes the older pending removal request')
+    assert(db._db().prepare(`
+      SELECT status FROM jamf_notifications WHERE change_request_id = ?
+    `).get(staleRemoval.id).status === 'Archived',
+    'a superseded removal notification disappears from the review queue')
+
+    jamf.runSyncFromDevices([
+      ...resolvedDevices,
+      { serial: 'SUPERSEDED-1', userName: 'Current User', userEmail: 'current@example.com' }
+    ], { source: 'Smoke superseded change', actor: db.getActor() })
+    assert(!jamf.listNotifications({ status: 'All' }).rows.some((row) => row.serial === 'SUPERSEDED-1'),
+      'a serial has no visible notifications after AssetFlow and Jamf assignments match')
+
+    db._db().prepare(`
+      UPDATE jamf_change_requests SET closed_at = NULL, closed_by = NULL, close_reason = NULL,
+        verification_state = 'Action required' WHERE id = ?
+    `).run(staleRemoval.id)
+    db._db().prepare(`
+      UPDATE jamf_notifications SET status = 'Open', current_state = 'Action required',
+        closed_at = NULL, closed_by = NULL, close_reason = NULL WHERE change_request_id = ?
+    `).run(staleRemoval.id)
+    jamf.init(db._db())
+    assert(db._db().prepare(`SELECT closed_at FROM jamf_change_requests WHERE id = ?`).get(staleRemoval.id).closed_at,
+      'startup closes stale removal requests left by an older app version')
+    assert(db._db().prepare(`
+      SELECT status FROM jamf_notifications WHERE change_request_id = ?
+    `).get(staleRemoval.id).status === 'Archived',
+    'startup removes the stale In-stock notification from the visible queue')
 
     console.log('JAMF SMOKE OK - all assertions passed')
     app.exit(0)
