@@ -24,6 +24,9 @@ contextBridge.exposeInMainWorld('api', {
   returnToStock: (id, data) => call('returnToStock', { id, data }),
 
   jamfOverview: () => call('jamfOverview'),
+  intuneReview: () => call('intuneReview'),
+  syncIntune: () => call('syncIntune'),
+  importIntune: data => call('importIntune', data),
   listJamfNotifications: (filters) => call('listJamfNotifications', filters),
   getJamfNotification: (id) => call('getJamfNotification', id),
   closeJamfNotification: (id, reason) => call('closeJamfNotification', { id, reason }),

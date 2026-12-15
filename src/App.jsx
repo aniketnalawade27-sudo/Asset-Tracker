@@ -6,6 +6,7 @@ import AssetDetail from './screens/AssetDetail.jsx'
 import Onboard from './screens/Onboard.jsx'
 import Reports from './screens/Reports.jsx'
 import JamfReview from './screens/JamfReview.jsx'
+import IntuneReview from './screens/IntuneReview.jsx'
 import { BRAND } from './branding.js'
 
 export default function App() {
@@ -55,10 +56,12 @@ export default function App() {
             <button className={view === 'onboard' ? 'active' : ''} onClick={() => { setOnboardPrefill(null); go('onboard') }}>Onboard &amp; import</button>
             <button className={view === 'reports' ? 'active' : ''} onClick={() => go('reports')}>Reports</button>
             <button className={view === 'jamf' ? 'active' : ''} onClick={() => go('jamf')}>Jamf review</button>
+            <button className={view === 'intune' ? 'active' : ''} onClick={() => go('intune')}>Intune Review</button>
           </div>
         </div>
         <div className="content">
           <div className="maxw">
+            {view === 'intune' && <IntuneReview meta={meta} onOpen={openAsset} onChanged={refresh} />}
             {view === 'dashboard' &&
               <Dashboard meta={meta} rev={rev} onOpen={openAsset} />}
             {view === 'detail' && selectedId != null &&

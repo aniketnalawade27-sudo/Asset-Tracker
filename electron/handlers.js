@@ -6,6 +6,7 @@ const fs = require('fs')
 const db = require('./db')
 const excel = require('./excel')
 const jamf = require('./jamf')
+const intune = require('./intune')
 
 function registerHandlers(getWin) {
   const win = () => getWin()
@@ -35,6 +36,9 @@ function registerHandlers(getWin) {
     returnToStock: ({ id, data }) => { db.returnToStock(id, data); return { ok: true } },
 
     jamfOverview: () => jamf.getOverview(),
+    intuneReview: () => intune.review(),
+    syncIntune: () => intune.sync(),
+    importIntune: data => intune.confirm(data),
     listJamfNotifications: (filters) => jamf.listNotifications(filters || {}),
     getJamfNotification: (id) => jamf.getNotification(id),
     closeJamfNotification: ({ id, reason }) => jamf.closeNotification(id, reason, db.getActor()),

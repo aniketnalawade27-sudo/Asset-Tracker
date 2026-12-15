@@ -158,6 +158,10 @@ tbody tr.click:hover { background: var(--surface-3); }
 
 /* Jamf review ------------------------------------------------------------- */
 .jamf-heading { align-items: center; }
+.intune-review .toolbar > input:not(.grow), .intune-review .toolbar > select { width: 160px; }
+.intune-review .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.intune-review input[type=checkbox] { width: auto; }
+.intune-review select, .intune-review td input:not([type=checkbox]) { min-width: 110px; }
 .heading-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .integration-strip, .summary-meta {
   display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));

@@ -9,6 +9,7 @@ const { app } = require('electron')
 const db = require('../electron/db')
 const excel = require('../electron/excel')
 const jamf = require('../electron/jamf')
+const intune = require('../electron/intune')
 const { DB_FILE, resolveDataPath } = require('../electron/dataPath')
 const pkg = require('../package.json')
 
@@ -190,6 +191,9 @@ async function handleApi(req, res) {
     changeStatus: () => { db.changeStatus(p.id, p.status, p.data); return { ok: true } },
     returnToStock: () => { db.returnToStock(p.id, p.data); return { ok: true } },
     jamfOverview: () => jamf.getOverview(),
+    intuneReview: () => intune.review(),
+    syncIntune: () => intune.sync(),
+    importIntune: () => intune.confirm(p),
     listJamfNotifications: () => jamf.listNotifications(p || {}),
     getJamfNotification: () => jamf.getNotification(p),
     closeJamfNotification: () => jamf.closeNotification(p.id, p.reason, db.getActor()),
