@@ -7,7 +7,7 @@ const db = require('./db')
 const TEMPLATE_COLUMNS = ['serial', 'type', 'management_system', 'make_model', 'city', 'country', 'onboard_date', 'notes']
 const TEMPLATE_HEADERS = {
   serial: 'Serial number',
-  type: 'Type (Laptop/Monitor/Printer)',
+  type: `Type (${db.TYPES.join('/')})`,
   management_system: 'Management system (Jamf/Intune/None)',
   make_model: 'Make / model',
   city: 'City',
@@ -59,8 +59,8 @@ function normalizeManagementValue(value, fallback = 'None') {
 function buildTemplateWorkbook() {
   const example = {
     serial: '5CG1234XYZ',
-    type: 'Laptop',
-    management_system: 'Jamf',
+    type: 'Windows Laptop',
+    management_system: 'Intune',
     make_model: 'Dell Latitude 7420',
     city: 'London',
     country: 'United Kingdom',
@@ -97,13 +97,20 @@ function normalizeHeader(h) {
   return null
 }
 
+function sheetRows(ws) {
+  const first = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.r + 1 : 1
+  return XLSX.utils.sheet_to_json(ws, { header: 1, blankrows: true })
+    .map((cells, index) => ({ cells, line: first + index }))
+    .filter(row => row.cells.some(v => cellText(v) !== ''))
+}
+
 function previewImport(filePath) {
   const wb = XLSX.readFile(filePath, { cellDates: true })
   const ws = wb.Sheets[wb.SheetNames[0]]
-  const raw = XLSX.utils.sheet_to_json(ws, { header: 1, blankrows: false })
+  const raw = sheetRows(ws)
   if (!raw.length) return { rows: [], errors: ['The sheet is empty.'] }
 
-  const headerRow = raw[0].map(normalizeHeader)
+  const headerRow = raw[0].cells.map(normalizeHeader)
   const idx = {}
   headerRow.forEach((h, i) => { if (h) idx[h] = i })
   if (idx.serial == null) {
@@ -124,7 +131,7 @@ function previewImport(filePath) {
 
   const rows = []
   for (let i = 1; i < raw.length; i++) {
-    const r = raw[i]
+    const { cells: r, line } = raw[i]
     const get = k => (idx[k] != null ? cellText(r[idx[k]]) : '')
     const onboard = idx.onboard_date != null ? formatDateCell(r[idx.onboard_date]) : ''
     const row = {
@@ -162,7 +169,8 @@ function previewImport(filePath) {
         mode = changes.length ? 'update' : 'unchanged'
       }
     }
-    rows.push({ line: i + 1, ...row, problems, mode, changes, ok: mode === 'new' || mode === 'update' })
+    const expected = mode === 'update' ? existing.get(row.serial.toLowerCase()) : undefined
+    rows.push({ line, ...row, expected, problems, mode, changes, ok: mode === 'new' || mode === 'update' })
   }
 
   return {
@@ -175,35 +183,55 @@ function previewImport(filePath) {
   }
 }
 
-// Apply a previously-previewed set: insert new rows, update existing ones.
-function confirmImport(rows) {
-  const findId = db._db().prepare('SELECT id FROM assets WHERE serial = ? COLLATE NOCASE')
-  let inserted = 0, updated = 0
-  const tx = db._db().transaction(() => {
-    for (const r of rows) {
-      try {
-        if (r.mode === 'new') {
-          db.createAsset({
-            serial: r.serial, type: r.type, management_system: r.management_system, make_model: r.make_model,
-            city: r.city, country: r.country, onboard_date: r.onboard_date, notes: r.notes
-          })
-          inserted++
-        } else if (r.mode === 'update') {
-          const ex = findId.get(r.serial)
-          if (!ex) continue
-          // Pass only the non-empty fields; editAsset diffs and audits each change.
-          const fields = {}
-          for (const f of ['type', 'management_system', 'make_model', 'city', 'country', 'onboard_date', 'notes']) {
-            if (r[f] !== '' && r[f] != null) fields[f] = r[f]
-          }
-          db.editAsset(ex.id, fields)
-          updated++
-        }
-      } catch (_) { /* skip rows that race a conflict */ }
+function applyImportRows(rows, totals, apply) {
+  const handle = db._db()
+  const find = handle.prepare('SELECT * FROM assets WHERE serial = ? COLLATE NOCASE')
+  const result = { ...totals, applied: 0, unchanged: 0, failures: [] }
+  // Nested transactions are SQLite savepoints: roll back the whole device, including audit and history.
+  const applyOne = handle.transaction(row => {
+    if (row.mode === 'error') throw new Error(row.problems.join('; '))
+    const existing = find.get(row.serial)
+    if (row.expected && (!existing || Object.entries(row.expected).some(([k,v]) => existing[k] !== v))) {
+      throw new Error('Device changed since preview. Preview the file again.')
     }
+    return apply(row, existing)
   })
-  tx()
-  return { inserted, updated, skipped: rows.length - inserted - updated }
+  handle.transaction(() => {
+    for (const row of rows) {
+      if (row.mode === 'unchanged') { result.unchanged++; continue }
+      let events
+      try { events = applyOne(row) }
+      catch (error) {
+        if (error.code && !error.code.startsWith('SQLITE_CONSTRAINT')) throw error
+        result.failures.push({ line: row.line, serial: row.serial, reason: error.message })
+        continue
+      }
+      for (const event of events) result[event]++
+      result.applied++
+    }
+  }).immediate()
+  return { ...result, skipped: rows.length - result.applied }
+}
+
+function updateImportFields(existing, row) {
+  if (!existing) throw new Error('Device no longer exists. Preview the file again.')
+  const source = row.updateFields || row
+  const fields = {}
+  for (const k of TEMPLATE_COLUMNS) {
+    if (k !== 'serial' && source[k] != null && source[k] !== '' && source[k] !== existing[k]) fields[k] = source[k]
+  }
+  if (!Object.keys(fields).length) return false
+  db.editAsset(existing.id, fields, 'Excel import')
+  return true
+}
+
+function confirmImport(rows) {
+  return applyImportRows(rows, { inserted: 0, updated: 0 }, (row, existing) => {
+    if (row.mode === 'new') { db.createAsset({ ...row, reason: 'Created from stock Excel import' }); return ['inserted'] }
+    if (row.mode !== 'update') throw new Error('Unrecognised import action. Preview the file again.')
+    updateImportFields(existing, row)
+    return ['updated']
+  })
 }
 
 // --- Export -----------------------------------------------------------------
@@ -213,12 +241,12 @@ function styleSheet(ws, rows, headers) {
 }
 
 function exportRegister(filePath, filters) {
-  const { rows } = db.listAssets({ ...filters, limit: 1e9, offset: 0 })
+  const rows = db.registerRows(filters)
   const headers = {
     serial: 'Serial number', type: 'Type', management_system: 'Management system', make_model: 'Make / model',
     city: 'City', country: 'Country',
     onboard_date: 'Onboard date', status: 'Status', assignee: 'Assigned to',
-    assignee_email: 'Assignee email', notes: 'Notes', updated_at: 'Last updated'
+    assignee_email: 'Assignee email', notes: 'Notes', assigned_date: 'Assigned date', date_source: 'Assigned date source'
   }
   const keys = Object.keys(headers)
   const data = rows.map(r => Object.fromEntries(keys.map(k => [headers[k], r[k] == null ? '' : r[k]])))
@@ -266,14 +294,14 @@ function exportRegister(filePath, filters) {
 function exportHistory(filePath) {
   const rows = db._db().prepare(`
     SELECT a.serial, a.type, a.make_model,
-           h.assignee, h.assignee_email, h.assigned_date, h.return_date, h.notes
+           h.assignee, h.assignee_email, h.assigned_date, h.date_source, h.return_date, h.notes
     FROM assignment_history h JOIN assets a ON a.id = h.asset_id
     ORDER BY a.serial, h.assigned_date
   `).all()
   const headers = {
     serial: 'Serial number', type: 'Type', make_model: 'Make / model',
     assignee: 'Assigned to', assignee_email: 'Assignee email', assigned_date: 'Assigned date',
-    return_date: 'Return date', notes: 'Notes'
+    date_source: 'Assigned date source', return_date: 'Return date', notes: 'Notes'
   }
   const keys = Object.keys(headers)
   const data = rows.map(r => Object.fromEntries(
@@ -315,11 +343,11 @@ const ASSIGNED_HEADERS = {
 function writeAssignedTemplate(filePath) {
   const example = {
     user: 'Priya Sharma', email: 'priya.sharma@company.com',
-    serial: '5CG1234XYZ', date: '2025-11-02', type: 'Laptop',
-    management_system: 'Jamf',
+    serial: '5CG1234XYZ', date: '2025-11-02', type: 'Windows Laptop',
+    management_system: 'Intune',
     make_model: 'Dell Latitude 7420', city: 'Mumbai', country: 'India',
     onboard_date: '2025-10-25', notes: '',
-    serial2: 'MON-44521', type2: 'Monitor', make_model2: 'Dell P2422H'
+    serial2: 'PC-44521', type2: 'Windows Desktop', make_model2: 'Dell OptiPlex'
   }
   const ws = XLSX.utils.json_to_sheet([example], { header: ASSIGNED_COLUMNS })
   XLSX.utils.sheet_add_aoa(ws, [ASSIGNED_COLUMNS.map(c => ASSIGNED_HEADERS[c])], { origin: 'A1' })
@@ -360,11 +388,11 @@ function normalizeAssignedHeader(h) {
 function previewAssignedImport(filePath, primaryType, additionalType) {
   const wb = XLSX.readFile(filePath, { cellDates: true })
   const ws = wb.Sheets[wb.SheetNames[0]]
-  const raw = XLSX.utils.sheet_to_json(ws, { header: 1, blankrows: false })
+  const raw = sheetRows(ws)
   if (!raw.length) return { rows: [], errors: ['The sheet is empty.'] }
 
   const idx = {}
-  raw[0].map(normalizeAssignedHeader).forEach((h, i) => { if (h && idx[h] == null) idx[h] = i })
+  raw[0].cells.map(normalizeAssignedHeader).forEach((h, i) => { if (h && idx[h] == null) idx[h] = i })
   if (idx.serial == null) return { rows: [], errors: ['No "Serial number" column found.'] }
   if (idx.user == null) return { rows: [], errors: ['No "User name" column found.'] }
 
@@ -376,12 +404,12 @@ function previewAssignedImport(filePath, primaryType, additionalType) {
     existing.set(a.serial.toLowerCase(), a)
   }
 
-  const ptype = db.TYPES.includes(primaryType) ? primaryType : 'Laptop'
-  const atype = db.TYPES.includes(additionalType) ? additionalType : 'Monitor'
+  const ptype = db.TYPES.includes(primaryType) ? primaryType : 'Windows Laptop'
+  const atype = db.TYPES.includes(additionalType) ? additionalType : 'Windows Desktop'
   const editable = ['type', 'management_system', 'make_model', 'city', 'country', 'onboard_date', 'notes']
   const entries = []
   for (let i = 1; i < raw.length; i++) {
-    const r = raw[i]
+    const { cells: r, line } = raw[i]
     const get = k => (idx[k] != null ? cellText(r[idx[k]]) : '')
     const date = idx.date != null ? formatDateCell(r[idx.date]) : ''
     const user = get('user')
@@ -452,13 +480,16 @@ function previewAssignedImport(filePath, primaryType, additionalType) {
         else { mode = 'error'; problems.push(`asset is "${ex.status}"`) }
       }
       entries.push({
-        line: i + 1, serial, type, management_system: managementSystem, make_model: details.make_model, city: details.city,
+        line, serial, expected: ex, type, management_system: managementSystem, make_model: details.make_model, city: details.city,
         country: details.country, onboard_date: details.onboard_date, notes: details.notes,
         assignee: user, email, date: date || '', mode, problems, currentAssignee,
         changes, updateFields: incoming, ok: mode !== 'error'
       })
     }
 
+    if (!get('serial') && !get('serial2')) {
+      entries.push({ line, serial: '', mode: 'error', problems: ['missing serial'], changes: [], ok: false })
+    }
     addEntry(get('serial'), primaryDetails, !!get('type'), !!get('management_system'))
     addEntry(get('serial2'), additionalDetails, !!get('type2'), false)
   }
@@ -478,43 +509,22 @@ function previewAssignedImport(filePath, primaryType, additionalType) {
 }
 
 function confirmAssignedImport(rows) {
-  const findId = db._db().prepare('SELECT id FROM assets WHERE serial = ? COLLATE NOCASE')
-  let created = 0, assigned = 0, reassigned = 0, updated = 0, applied = 0
-  const tx = db._db().transaction(() => {
-    for (const e of rows) {
-      if (e.mode === 'error' || e.mode === 'unchanged') continue
-      try {
-        let id
-        if (e.mode === 'assign-new') {
-          id = db.createAsset({
-            serial: e.serial, type: e.type, management_system: e.management_system, make_model: e.make_model,
-            city: e.city, country: e.country, onboard_date: e.onboard_date, notes: e.notes
-          })
-          created++
-        } else {
-          const row = findId.get(e.serial)
-          if (!row) continue
-          id = row.id
-          const fields = {}
-          const source = e.updateFields || e
-          for (const f of ['type', 'management_system', 'make_model', 'city', 'country', 'onboard_date', 'notes']) {
-            if (source[f] !== '' && source[f] != null) fields[f] = source[f]
-          }
-          if (Object.keys(fields).length) {
-            db.editAsset(id, fields)
-            updated++
-          }
-        }
-        if (e.mode !== 'update') {
-          db.importAssign(id, { assignee: e.assignee, assignee_email: e.email, assigned_date: e.date })
-          if (e.mode === 'reassign') reassigned++; else assigned++
-        }
-        applied++
-      } catch (_) { /* skip rows that race a conflict */ }
+  return applyImportRows(rows, { created: 0, assigned: 0, reassigned: 0, updated: 0 }, (row, existing) => {
+    const events = []
+    let id
+    if (row.mode === 'assign-new') {
+      id = db.createAsset({ ...row, reason: 'Created from assigned-devices Excel import' })
+      events.push('created')
+    } else if (['update', 'assign', 'reassign'].includes(row.mode)) {
+      if (updateImportFields(existing, row)) events.push('updated')
+      id = existing.id
+    } else throw new Error('Unrecognised import action. Preview the file again.')
+    if (row.mode !== 'update') {
+      db.importAssign(id, { assignee: row.assignee, assignee_email: row.email, assigned_date: row.date })
+      events.push(row.mode === 'reassign' ? 'reassigned' : 'assigned')
     }
+    return events
   })
-  tx()
-  return { created, assigned, reassigned, updated, skipped: rows.length - applied }
 }
 
 module.exports = {

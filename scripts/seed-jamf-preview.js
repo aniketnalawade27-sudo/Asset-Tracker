@@ -19,9 +19,9 @@ function get(serial) {
 function create(serial, model, city, country) {
   const existing = get(serial)
   if (existing) return existing
-  const id = db.createAsset({
+  const id = db.createAsset({ reason: 'Register fixture device',
     serial,
-    type: 'Laptop',
+    type: 'MacBook',
     management_system: 'None',
     make_model: model,
     city,

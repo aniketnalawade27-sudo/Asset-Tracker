@@ -47,6 +47,7 @@ app.whenReady().then(() => {
   // The database lives in the per-user app data folder. "Back up" copies this file.
   const dbPath = path.join(app.getPath('userData'), DB_FILE)
   db.init(dbPath)
+  require('./dailySchedule').start(app)
   registerHandlers(() => win)
   createWindow()
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { api } from '../api.js'
 import { Badge } from '../components.jsx'
 
@@ -13,6 +13,7 @@ export default function Dashboard({ meta, rev, onOpen }) {
   const [country, setCountry] = useState('')
   const [city, setCity] = useState('')
   const [page, setPage] = useState(0)
+  const tablePane = useRef(null)
   const [data, setData] = useState({ rows: [], total: 0 })
   const [counts, setCounts] = useState(null)
   const [regions, setRegions] = useState({ countries: [], cities: [], models: [] })
@@ -34,6 +35,9 @@ export default function Dashboard({ meta, rev, onOpen }) {
 
   useEffect(() => { load() }, [load, rev])
   useEffect(() => { setPage(0) }, [search, filter, type, managementSystem, country, city])
+  useEffect(() => {
+    tablePane.current.scrollTop = 0
+  }, [page, search, filter, type, managementSystem, country, city])
 
   const pick = (key) => setFilter((cur) => (cur === key && key !== 'all' ? 'all' : key))
   const pages = Math.max(1, Math.ceil(data.total / PAGE))
@@ -45,7 +49,7 @@ export default function Dashboard({ meta, rev, onOpen }) {
   ]
 
   return (
-    <div>
+    <div className="inventory-dashboard">
       <div className="statgrid">
         {cards.map((c) => (
           <div key={c.key} className={'stat' + (filter === c.key ? ' active' : '')} onClick={() => pick(c.key)}>
@@ -77,7 +81,7 @@ export default function Dashboard({ meta, rev, onOpen }) {
         </select>
       </div>
 
-      <div className="card" style={{ padding: 0 }}>
+      <div className="card inventory-scroll" ref={tablePane} role="region" aria-label="Asset inventory" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -99,7 +103,7 @@ export default function Dashboard({ meta, rev, onOpen }) {
                 <td>{a.city || <span className="muted">—</span>}</td>
                 <td>{a.country || <span className="muted">—</span>}</td>
                 <td><Badge status={a.status} /></td>
-                <td>{a.assignee || <span className="muted">—</span>}</td>
+                <td>{a.assignee || a.assignee_email || <span className="muted">—</span>}</td>
               </tr>
             ))}
           </tbody>

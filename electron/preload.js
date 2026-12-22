@@ -11,12 +11,12 @@ contextBridge.exposeInMainWorld('api', {
 
   listAssets: (filters) => call('listAssets', filters),
   listFacets: () => call('listFacets'),
+  downloadActivity: () => call('downloadActivity'),
   counts: (filters) => call('counts', filters),
   getAsset: (id) => call('getAsset', id),
 
   createAsset: (data) => call('createAsset', data),
-  editAsset: (id, fields, reason) => call('editAsset', { id, fields, reason }),
-  editCurrentAssignment: (id, data, reason) => call('editCurrentAssignment', { id, data, reason }),
+  saveAssetEdit: data => call('saveAssetEdit', data),
 
   assign: (id, data) => call('assign', { id, data }),
   returnAsset: (id, data) => call('returnAsset', { id, data }),
@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('api', {
   intuneReview: () => call('intuneReview'),
   syncIntune: () => call('syncIntune'),
   importIntune: data => call('importIntune', data),
+  closeIntuneNotification: data => call('closeIntuneNotification', data),
   listJamfNotifications: (filters) => call('listJamfNotifications', filters),
   getJamfNotification: (id) => call('getJamfNotification', id),
   closeJamfNotification: (id, reason) => call('closeJamfNotification', { id, reason }),

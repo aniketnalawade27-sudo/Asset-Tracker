@@ -25,13 +25,12 @@ export default function App() {
   const reviewJamfOnlyAsset = (row) => {
     setOnboardPrefill({
       source: 'jamf-only', notification_id: row.id,
-      serial: row.serial, type: row.type || 'Laptop', management_system: 'Jamf',
+      serial: row.serial, type: row.type || 'MacBook', management_system: 'Jamf',
       make_model: row.make_model || '', city: row.city || '', country: row.country || '',
       onboard_date: meta.today, notes: '',
       assign_now: Boolean(row.jamf_user_name || row.jamf_user_email),
       assignee: row.jamf_user_name || '', assignee_email: row.jamf_user_email || '',
-      assigned_date: meta.today,
-      assignment_notes: 'Imported from Jamf; original assignment date unavailable.'
+      assigned_date: '', assignment_notes: ''
     })
     setSelectedId(null)
     setView('onboard')
@@ -61,15 +60,25 @@ export default function App() {
         </div>
         <div className="content">
           <div className="maxw">
-            {view === 'intune' && <IntuneReview meta={meta} onOpen={openAsset} onChanged={refresh} />}
+            {view === 'intune' && <IntuneReview meta={meta} onOpen={openAsset} onChanged={refresh}
+              onReviewOnly={(row, revision) => {
+                setOnboardPrefill({
+                  source: 'intune-only', revision, serial: row.serial, type: 'Windows Laptop',
+                  management_system: 'Intune', make_model: row.make_model, onboard_date: '',
+                  notes: 'Imported from Intune', status: row.name.trim() || row.email.trim() ? 'Assigned' : 'In stock',
+                  assignee: row.name, assignee_email: row.email,
+                  assigned_date: '', assignment_notes: ''
+                })
+                go('onboard')
+              }} />}
             {view === 'dashboard' &&
               <Dashboard meta={meta} rev={rev} onOpen={openAsset} />}
             {view === 'detail' && selectedId != null &&
               <AssetDetail meta={meta} id={selectedId} rev={rev}
                 onBack={() => go('dashboard')} onChanged={refresh} />}
             {view === 'onboard' &&
-              <Onboard meta={meta} initialAsset={onboardPrefill}
-                onCancel={onboardPrefill ? () => { setOnboardPrefill(null); go('jamf') } : null}
+              <Onboard key={onboardPrefill?.source || 'manual'} meta={meta} initialAsset={onboardPrefill}
+                onCancel={onboardPrefill ? () => { setOnboardPrefill(null); go(onboardPrefill.source === 'intune-only' ? 'intune' : 'jamf') } : null}
                 onDone={(id) => {
                   refresh(); setOnboardPrefill(null)
                   if (id) openAsset(id); else go('dashboard')

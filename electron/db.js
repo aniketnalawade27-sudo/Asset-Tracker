@@ -14,11 +14,12 @@ const STATUSES = ['In stock', 'Assigned', 'In repair', 'Lost/stolen', 'Retired']
 // "Active" inventory = everything except lost/stolen and retired. Used by the
 // dashboard "All" card and its default view.
 const ACTIVE_STATUSES = ['In stock', 'Assigned', 'In repair']
-const TYPES = ['Laptop', 'Monitor', 'Printer']
+const TYPES = ['MacBook', 'Windows Laptop', 'Windows VM', 'Windows Desktop']
 const MANAGEMENT_SYSTEMS = ['Jamf', 'Intune', 'None']
 
 let db = null
 let actor = 'admin'
+const requestActor = new (require('node:async_hooks').AsyncLocalStorage)()
 
 function cleanActorName(name) {
   const value = String(name || '').trim()
@@ -73,7 +74,7 @@ function init(dbPath, actorName) {
     CREATE TABLE IF NOT EXISTS assets (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
       serial       TEXT NOT NULL UNIQUE COLLATE NOCASE,
-      type         TEXT NOT NULL DEFAULT 'Laptop',
+      type         TEXT NOT NULL DEFAULT 'Windows Laptop',
       make_model   TEXT,
       onboard_date TEXT,
       status       TEXT NOT NULL DEFAULT 'In stock',
@@ -105,6 +106,11 @@ function init(dbPath, actorName) {
       at        TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS download_activity (
+      id INTEGER PRIMARY KEY, actor TEXT NOT NULL, kind TEXT NOT NULL,
+      record_count INTEGER NOT NULL, at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_assets_status ON assets(status);
     CREATE INDEX IF NOT EXISTS idx_assets_type   ON assets(type);
     CREATE INDEX IF NOT EXISTS idx_hist_asset    ON assignment_history(asset_id);
@@ -123,13 +129,70 @@ function migrate() {
   if (!cols.includes('city')) db.exec(`ALTER TABLE assets ADD COLUMN city TEXT`)
   if (!cols.includes('country')) db.exec(`ALTER TABLE assets ADD COLUMN country TEXT`)
   if (!cols.includes('assignee_email')) db.exec(`ALTER TABLE assets ADD COLUMN assignee_email TEXT`)
+  for (const [name, event] of [['insert','INSERT'], ['update','UPDATE OF status,assignee,assignee_email']]) {
+    db.exec(`CREATE TRIGGER IF NOT EXISTS require_assignee_on_${name} BEFORE ${event} ON assets
+      WHEN NEW.status='Assigned' AND trim(coalesce(NEW.assignee,''))='' AND trim(coalesce(NEW.assignee_email,''))=''
+      BEGIN SELECT RAISE(ABORT,'Assigned devices must have a user name or email.'); END`)
+  }
   if (!cols.includes('management_system')) {
     db.exec(`ALTER TABLE assets ADD COLUMN management_system TEXT NOT NULL DEFAULT 'None'`)
   }
+  if (!cols.includes('edit_revision')) db.exec('ALTER TABLE assets ADD COLUMN edit_revision INTEGER NOT NULL DEFAULT 0')
+  // Includes edits made through imports and lifecycle actions, even within the same second.
+  db.exec(`CREATE TRIGGER IF NOT EXISTS bump_asset_edit_revision
+    AFTER UPDATE ON assets WHEN NEW.edit_revision = OLD.edit_revision
+    BEGIN UPDATE assets SET edit_revision = OLD.edit_revision + 1 WHERE id = NEW.id; END`)
   const hcols = db.prepare(`PRAGMA table_info(assignment_history)`).all().map(c => c.name)
   if (!hcols.includes('assignee_email')) db.exec(`ALTER TABLE assignment_history ADD COLUMN assignee_email TEXT`)
+  if (!hcols.includes('date_source')) db.transaction(() => {
+    db.exec(`ALTER TABLE assignment_history ADD COLUMN date_source TEXT NOT NULL DEFAULT 'Unknown'
+      CHECK(date_source IN ('Unknown','Import date','Recorded handover date'))`)
+    // Only the bulk Jamf action has an unambiguous historical import marker.
+    // Individually reviewed imports could supply a handover date with identical notes.
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='jamf_notifications'").get()) {
+      db.exec(`UPDATE assignment_history AS h SET date_source='Import date'
+        WHERE h.notes LIKE 'Imported from Jamf; original assignment date unavailable.%'
+        AND h.assigned_date=substr(h.created_at,1,10)
+        AND h.id=(SELECT min(first.id) FROM assignment_history first WHERE first.asset_id=h.asset_id)
+        AND EXISTS (SELECT 1 FROM jamf_notifications n WHERE n.asset_id=h.asset_id AND n.kind='jamf_only'
+          AND n.close_reason='Imported into AssetFlow from the latest Jamf inventory.' AND n.closed_at=h.created_at)
+        AND NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.asset_id=h.asset_id AND l.field='assigned_date')`)
+    }
+  }).immediate()
   db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_country ON assets(country)`)
   db.exec(`CREATE INDEX IF NOT EXISTS idx_assets_city ON assets(city)`)
+  db.transaction(() => {
+    const legacy = db.prepare("SELECT * FROM assets WHERE status = 'Needs review'").all()
+    for (const a of legacy) {
+      const name = (a.assignee || '').trim()
+      const email = (a.assignee_email || '').trim()
+      const status = name || email ? 'Assigned' : 'In stock'
+      const ts = now()
+      db.prepare('UPDATE assets SET status=?, assignee=?, assignee_email=?, updated_at=? WHERE id=?')
+        .run(status, name || null, email || null, ts, a.id)
+      if (status === 'Assigned') {
+        db.prepare(`INSERT INTO assignment_history (asset_id,assignee,assignee_email,assigned_date,created_at,notes,date_source)
+          SELECT ?,?,?,?,?,?,'Import date' WHERE NOT EXISTS (SELECT 1 FROM assignment_history WHERE asset_id=? AND return_date IS NULL)`)
+          .run(a.id, name, email || null, a.created_at.slice(0, 10), ts, 'Assignment recorded from original import; actual assignment date unavailable.', a.id)
+      }
+      audit(a.id, a.serial, 'corrected inventory status from recorded assignee', 'status', a.status, status)
+    }
+  }).immediate()
+  // Only legacy types qualify, so later manual VM and desktop choices survive restarts.
+  db.transaction(() => {
+    const legacy = db.prepare(`
+      SELECT id, serial, type, management_system FROM assets
+      WHERE management_system IN ('Jamf', 'Intune')
+        AND type NOT IN (${TYPES.map(() => '?').join(', ')})
+    `).all(...TYPES)
+    const update = db.prepare('UPDATE assets SET type = ?, updated_at = ? WHERE id = ?')
+    const changedAt = now()
+    for (const asset of legacy) {
+      const type = asset.management_system === 'Jamf' ? 'MacBook' : 'Windows Laptop'
+      update.run(type, changedAt, asset.id)
+      audit(asset.id, asset.serial, 'classified by management system', 'type', asset.type, type)
+    }
+  }).immediate()
 }
 
 function setActor(name) {
@@ -138,7 +201,16 @@ function setActor(name) {
 }
 
 function getActor() {
-  return actor
+  return requestActor.getStore() || actor
+}
+
+function recordDownload(kind, count) {
+  db.prepare('INSERT INTO download_activity(actor,kind,record_count,at) VALUES (?,?,?,?)')
+    .run(getActor(), kind, count, now())
+}
+
+function downloadActivity() {
+  return db.prepare('SELECT * FROM download_activity ORDER BY id DESC LIMIT 100').all()
 }
 
 // ---------------------------------------------------------------------------
@@ -150,7 +222,7 @@ const insAudit = () =>
 
 function audit(asset_id, serial, action, field, oldV, newV) {
   insAudit().run({
-    asset_id, serial, actor, action,
+    asset_id, serial, actor: getActor(), action,
     field: field || null,
     old_value: oldV == null ? null : String(oldV),
     new_value: newV == null ? null : String(newV),
@@ -195,6 +267,16 @@ function listAssets({ limit = 1000, offset = 0, ...filters } = {}) {
   return { rows, total }
 }
 
+function registerRows(filters = {}) {
+  const { clause, params } = assetFilterClause(filters)
+  return db.prepare(`
+    SELECT a.*, h.assigned_date, h.date_source FROM (SELECT * FROM assets ${clause}) a
+    LEFT JOIN assignment_history h ON a.status='Assigned' AND h.id=(
+      SELECT id FROM assignment_history WHERE asset_id=a.id AND return_date IS NULL ORDER BY id DESC LIMIT 1
+    ) ORDER BY a.updated_at DESC
+  `).all(params)
+}
+
 function counts({ search = '', type = '', model = '', country = '', city = '', management_system = '' } = {}) {
   const { clause, params } = assetFilterClause({ search, type, model, country, city, management_system })
   const byStatus = Object.fromEntries(STATUSES.map(s => [s, 0]))
@@ -234,6 +316,12 @@ function getAsset(id) {
   return { asset, history, audit }
 }
 
+function jamfImportAssignment(device) {
+  const assignee = String(device.user_name || '').trim()
+  const email = String(device.user_email || '').trim()
+  return { assignee, email, mode: assignee || email ? 'assign-new' : 'stock-new' }
+}
+
 function previewJamfOnlyImport() {
   const importDate = today()
   const rows = db.prepare(`
@@ -246,41 +334,35 @@ function previewJamfOnlyImport() {
     WHERE a.id IS NULL
     ORDER BY j.serial COLLATE NOCASE
   `).all().map((device) => {
-    const assignee = String(device.user_name || '').trim()
-    const email = String(device.user_email || '').trim()
-    const problems = []
-    if (!assignee) problems.push('missing user name')
-    if (!email) problems.push('missing user email')
+    const assignment = jamfImportAssignment(device)
     return {
       serial: device.serial,
-      type: 'Laptop',
+      type: 'MacBook',
       management_system: 'Jamf',
       make_model: device.model || '',
       city: '',
       country: '',
-      assignee,
-      email,
-      date: importDate,
-      mode: problems.length ? 'error' : 'assign-new',
-      problems,
+      ...assignment,
+      date: assignment.mode === 'assign-new' ? importDate : '',
+      problems: [],
       notification_id: device.notification_id || null,
-      ok: problems.length === 0
+      ok: true
     }
   })
-  const ready = rows.filter((row) => row.mode === 'assign-new').length
-  const review = rows.length - ready
+  const assigned = rows.filter((row) => row.mode === 'assign-new').length
   return {
     rows,
-    newCount: ready,
-    assignCount: 0,
+    newCount: rows.length,
+    assignCount: assigned,
+    stockCount: rows.length - assigned,
     reassignCount: 0,
     updateCount: 0,
     detailUpdateCount: 0,
     unchangedCount: 0,
-    errorCount: review,
-    reviewCount: review,
+    errorCount: 0,
+    reviewCount: 0,
     missingLocationCount: rows.filter((row) => !row.city || !row.country).length,
-    applyCount: ready,
+    applyCount: rows.length,
     errors: []
   }
 }
@@ -288,26 +370,50 @@ function previewJamfOnlyImport() {
 // ---------------------------------------------------------------------------
 // Mutations
 // ---------------------------------------------------------------------------
-function createAsset({ serial, type, make_model, onboard_date, notes, city, country, management_system }) {
+function requiredReason(value) {
+  if (typeof value !== 'string' || !value.trim()) throw new Error('Please enter a reason for making these changes.')
+  return value.trim()
+}
+
+function createAsset({ serial, type, make_model, onboard_date, notes, city, country, management_system, reason }) {
+  const why = requiredReason(reason)
   serial = (serial || '').trim()
   if (!serial) throw new Error('Serial number is required.')
-  type = type || 'Laptop'
+  type = type || (management_system === 'Jamf' ? 'MacBook' : 'Windows Laptop')
+  if (!TYPES.includes(type)) throw new Error(`Unknown asset type "${type}".`)
   management_system = MANAGEMENT_SYSTEMS.includes(management_system) ? management_system : 'None'
   const ts = now()
   try {
-    const info = db.prepare(
-      `INSERT INTO assets (serial, type, make_model, onboard_date, status, assignee, notes, city, country, management_system, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'In stock', NULL, ?, ?, ?, ?, ?, ?)`
-    ).run(serial, type, make_model || null, onboard_date || null, notes || null,
-          (city || '').trim() || null, (country || '').trim() || null, management_system, ts, ts)
-    audit(info.lastInsertRowid, serial, 'created', null, null, `${type} · ${make_model || ''}`.trim())
-    return info.lastInsertRowid
+    return db.transaction(() => {
+      const info = db.prepare(
+        `INSERT INTO assets (serial, type, make_model, onboard_date, status, assignee, assignee_email, notes, city, country, management_system, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(serial, type, make_model || null, onboard_date || null, 'In stock',
+            null, null, notes || null,
+            (city || '').trim() || null, (country || '').trim() || null, management_system, ts, ts)
+      audit(info.lastInsertRowid, serial, 'created', null, null, `${type} · ${make_model || ''}`.trim())
+      audit(info.lastInsertRowid, serial, 'creation reason', 'reason', null, why)
+      return info.lastInsertRowid
+    })()
   } catch (e) {
     if (String(e.message).includes('UNIQUE')) {
       throw new Error(`An asset with serial "${serial}" already exists.`)
     }
     throw e
   }
+}
+
+function saveAssetEdit({ id, revision, fields, assignment, reason }) {
+  if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('Reload the device before editing it.')
+  const note = requiredReason(reason)
+  return db.transaction(() => {
+    const current = db.prepare('SELECT edit_revision FROM assets WHERE id=?').get(id)
+    if (!current) throw new Error('Asset not found. Nothing was saved.')
+    if (current.edit_revision !== revision) return { conflict: true }
+    editAsset(id, fields, note)
+    if (assignment) editCurrentAssignment(id, assignment, note)
+    return { ok: true }
+  }).immediate()
 }
 
 function editAsset(id, fields, reason) {
@@ -319,6 +425,7 @@ function editAsset(id, fields, reason) {
   for (const f of editable) {
     if (f in fields && fields[f] !== before[f]) {
       const val = typeof fields[f] === 'string' ? fields[f].trim() : fields[f]
+      if (f === 'type' && !TYPES.includes(val)) throw new Error(`Unknown asset type "${val}".`)
       if (f === 'management_system' && !MANAGEMENT_SYSTEMS.includes(val)) {
         throw new Error(`Unknown management system "${val}".`)
       }
@@ -327,8 +434,7 @@ function editAsset(id, fields, reason) {
     }
   }
   if (!sets.length) return
-  const cleanReason = reason == null ? '' : String(reason).trim()
-  if (reason !== undefined && !cleanReason) throw new Error('Please enter a reason for making these changes.')
+  const cleanReason = requiredReason(reason)
   params.updated_at = now()
   try {
     db.prepare(`UPDATE assets SET ${sets.join(', ')}, updated_at = @updated_at WHERE id = @id`).run(params)
@@ -346,6 +452,25 @@ function editAsset(id, fields, reason) {
   if (cleanReason) audit(id, params.serial != null ? params.serial : before.serial, 'edit reason', 'reason', null, cleanReason)
 }
 
+function requireCalendarDate(value, label) {
+  const parsed = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? new Date(value + 'T00:00:00Z') : null
+  if (!parsed || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
+    throw new Error(`${label} must be a valid date in YYYY-MM-DD format.`)
+  }
+}
+
+function checkAssignmentStart(id, date) {
+  requireCalendarDate(date, 'Assignment date')
+  const closed = db.prepare('SELECT return_date FROM assignment_history WHERE asset_id = ? AND return_date IS NOT NULL').all(id)
+  let latest = ''
+  for (const { return_date } of closed) {
+    requireCalendarDate(return_date, 'Previous return date')
+    if (return_date > latest) latest = return_date
+  }
+  if (date < latest) throw new Error(`Assignment date cannot be before the previous return date (${latest}).`)
+}
+
 function editCurrentAssignment(id, { assignee, assignee_email, assigned_date }, reason) {
   const a = db.prepare(`SELECT * FROM assets WHERE id = ?`).get(id)
   if (!a) throw new Error('Asset not found.')
@@ -356,20 +481,20 @@ function editCurrentAssignment(id, { assignee, assignee_email, assigned_date }, 
   if (!open) throw new Error('No open assignment history row found.')
 
   const nextAssignee = (assignee || '').trim()
-  if (!nextAssignee) throw new Error('Assigned user name is required.')
   const nextEmail = (assignee_email || '').trim() || null
+  if (!nextAssignee && !(a.management_system === 'Intune' && nextEmail)) throw new Error('Assigned user name is required.')
   const nextDate = assigned_date || open.assigned_date || today()
   const changes = []
   if (nextAssignee !== open.assignee) changes.push(['assignee', open.assignee, nextAssignee])
   if (nextEmail !== (open.assignee_email || null)) changes.push(['assignee_email', open.assignee_email, nextEmail])
   if (nextDate !== open.assigned_date) changes.push(['assigned_date', open.assigned_date, nextDate])
   if (!changes.length) return
-  const cleanReason = reason == null ? '' : String(reason).trim()
-  if (reason !== undefined && !cleanReason) throw new Error('Please enter a reason for making these changes.')
+  const cleanReason = requiredReason(reason)
 
   const tx = db.transaction(() => {
-    db.prepare(`UPDATE assignment_history SET assignee = ?, assignee_email = ?, assigned_date = ? WHERE id = ?`)
-      .run(nextAssignee, nextEmail, nextDate, open.id)
+    if (nextDate !== open.assigned_date) checkAssignmentStart(id, nextDate)
+    db.prepare(`UPDATE assignment_history SET assignee = ?, assignee_email = ?, assigned_date = ?, date_source = ? WHERE id = ?`)
+      .run(nextAssignee, nextEmail, nextDate, nextDate !== open.assigned_date ? 'Recorded handover date' : open.date_source, open.id)
     db.prepare(`UPDATE assets SET assignee = ?, assignee_email = ?, updated_at = ? WHERE id = ?`)
       .run(nextAssignee, nextEmail, now(), id)
     for (const [field, oldV, newV] of changes) {
@@ -381,7 +506,7 @@ function editCurrentAssignment(id, { assignee, assignee_email, assigned_date }, 
         assetId: id, serial: a.serial, action: 'ASSIGN',
         previousUserName: a.assignee, previousUserEmail: a.assignee_email,
         appUserName: nextAssignee, appUserEmail: nextEmail,
-        reason: cleanReason || 'Current assignment edited', actor,
+        reason: cleanReason || 'Current assignment edited', actor: getActor(),
         appStatus: 'Assigned', city: a.city, country: a.country
       })
     }
@@ -390,31 +515,34 @@ function editCurrentAssignment(id, { assignee, assignee_email, assigned_date }, 
 }
 
 // Assign: only allowed from "In stock". Opens a new history row.
-function assign(id, { assignee, assignee_email, assigned_date, notes }) {
+function assign(id, { assignee, assignee_email, assigned_date, notes }, { dateSource = 'Recorded handover date', reason = notes } = {}) {
+  const why = requiredReason(reason)
   const a = db.prepare(`SELECT * FROM assets WHERE id = ?`).get(id)
   if (!a) throw new Error('Asset not found.')
   if (a.status !== 'In stock') {
     throw new Error(`Only "In stock" assets can be assigned. This asset is "${a.status}". Return it first.`)
   }
   assignee = (assignee || '').trim()
-  if (!assignee) throw new Error('Please enter who the asset is assigned to.')
   const email = (assignee_email || '').trim() || null
+  if (!assignee && !(a.management_system === 'Intune' && email)) throw new Error('Please enter who the asset is assigned to.')
   const d = assigned_date || today()
   const tx = db.transaction(() => {
+    checkAssignmentStart(id, d)
     db.prepare(
-      `INSERT INTO assignment_history (asset_id, assignee, assignee_email, assigned_date, return_date, notes, created_at)
-       VALUES (?, ?, ?, ?, NULL, ?, ?)`
-    ).run(id, assignee, email, d, notes || null, now())
+      `INSERT INTO assignment_history (asset_id, assignee, assignee_email, assigned_date, return_date, notes, created_at, date_source)
+       VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`
+    ).run(id, assignee, email, d, notes || null, now(), dateSource)
     db.prepare(`UPDATE assets SET status = 'Assigned', assignee = ?, assignee_email = ?, updated_at = ? WHERE id = ?`)
       .run(assignee, email, now(), id)
     audit(id, a.serial, 'assigned', 'status', a.status, 'Assigned')
     audit(id, a.serial, 'assigned', 'assignee', a.assignee, assignee)
+    audit(id, a.serial, 'assignment reason', 'reason', null, why)
     if (a.management_system === 'Jamf') {
       jamf.recordAssetChange({
         assetId: id, serial: a.serial, action: 'ASSIGN',
         previousUserName: a.assignee, previousUserEmail: a.assignee_email,
         appUserName: assignee, appUserEmail: email,
-        reason: notes || 'Device assigned', actor,
+        reason: notes || 'Device assigned', actor: getActor(),
         appStatus: 'Assigned', city: a.city, country: a.country
       })
     }
@@ -424,17 +552,18 @@ function assign(id, { assignee, assignee_email, assigned_date, notes }) {
 
 // Used by the assigned-devices bulk import: assigns even when the asset is
 // already assigned (closes the open assignment first — a reassignment).
-function importAssign(id, { assignee, assignee_email, assigned_date, notes }) {
+function importAssign(id, { assignee, assignee_email, assigned_date, notes }, { allowEmailOnly = false, dateSource = assigned_date ? 'Recorded handover date' : 'Import date', reason = 'Assignment from assigned-devices Excel import' } = {}) {
   const a = db.prepare(`SELECT * FROM assets WHERE id = ?`).get(id)
   if (!a) throw new Error('Asset not found.')
   assignee = (assignee || '').trim()
-  if (!assignee) throw new Error('Assignee (user name) is required.')
+  if (!assignee && !(allowEmailOnly && (assignee_email || '').trim())) throw new Error('Assignee (user name) is required.')
   if (a.status !== 'In stock' && a.status !== 'Assigned') {
     throw new Error(`Cannot assign a "${a.status}" asset via import.`)
   }
   const email = (assignee_email || '').trim() || null
   const d = assigned_date || today()
   const tx = db.transaction(() => {
+    checkAssignmentStart(id, d)
     if (a.status === 'Assigned') {
       closeOpenAssignment(id, d)
       audit(id, a.serial, 'reassigned', 'assignee', a.assignee, assignee)
@@ -443,17 +572,18 @@ function importAssign(id, { assignee, assignee_email, assigned_date, notes }) {
       audit(id, a.serial, 'assigned', 'assignee', a.assignee, assignee)
     }
     db.prepare(
-      `INSERT INTO assignment_history (asset_id, assignee, assignee_email, assigned_date, return_date, notes, created_at)
-       VALUES (?, ?, ?, ?, NULL, ?, ?)`
-    ).run(id, assignee, email, d, notes || null, now())
+      `INSERT INTO assignment_history (asset_id, assignee, assignee_email, assigned_date, return_date, notes, created_at, date_source)
+       VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`
+    ).run(id, assignee, email, d, notes || null, now(), dateSource)
     db.prepare(`UPDATE assets SET status = 'Assigned', assignee = ?, assignee_email = ?, updated_at = ? WHERE id = ?`)
       .run(assignee, email, now(), id)
+    audit(id, a.serial, 'assignment import reason', 'reason', null, reason)
     if (a.management_system === 'Jamf') {
       jamf.recordAssetChange({
         assetId: id, serial: a.serial, action: 'ASSIGN',
         previousUserName: a.assignee, previousUserEmail: a.assignee_email,
         appUserName: assignee, appUserEmail: email,
-        reason: notes || (a.status === 'Assigned' ? 'Device reassigned by import' : 'Device assigned by import'), actor,
+        reason: notes || (a.status === 'Assigned' ? 'Device reassigned by import' : 'Device assigned by import'), actor: getActor(),
         appStatus: 'Assigned', city: a.city, country: a.country
       })
     }
@@ -467,14 +597,21 @@ function closeOpenAssignment(id, return_date) {
     `SELECT * FROM assignment_history WHERE asset_id = ? AND return_date IS NULL ORDER BY id DESC LIMIT 1`
   ).get(id)
   if (open) {
+    const end = return_date || today()
+    requireCalendarDate(end, 'Return date')
+    requireCalendarDate(open.assigned_date, 'Current assignment date')
+    if (end < open.assigned_date) {
+      throw new Error(`Return date cannot be before the current assignment date (${open.assigned_date}).`)
+    }
     db.prepare(`UPDATE assignment_history SET return_date = ? WHERE id = ?`)
-      .run(return_date || today(), open.id)
+      .run(end, open.id)
   }
   return open
 }
 
 // Return: closes the open assignment, asset goes back to "In stock".
 function returnAsset(id, { return_date, notes }) {
+  notes = requiredReason(notes)
   const a = db.prepare(`SELECT * FROM assets WHERE id = ?`).get(id)
   if (!a) throw new Error('Asset not found.')
   if (a.status !== 'Assigned') {
@@ -490,11 +627,12 @@ function returnAsset(id, { return_date, notes }) {
       .run(now(), id)
     audit(id, a.serial, 'returned', 'status', a.status, 'In stock')
     audit(id, a.serial, 'returned', 'assignee', a.assignee, null)
+    audit(id, a.serial, 'return reason', 'reason', null, notes)
     if (a.management_system === 'Jamf') {
       jamf.recordAssetChange({
         assetId: id, serial: a.serial, action: 'REMOVE',
         previousUserName: a.assignee, previousUserEmail: a.assignee_email,
-        reason: notes || 'Device returned to stock', actor,
+        reason: notes || 'Device returned to stock', actor: getActor(),
         appStatus: 'In stock', city: a.city, country: a.country
       })
     }
@@ -505,16 +643,14 @@ function returnAsset(id, { return_date, notes }) {
 // Generic state change for In repair / Lost/stolen / Retired. Requires a note.
 // Closes any open assignment first.
 function changeStatus(id, newStatus, { notes, date } = {}) {
-  if (!STATUSES.includes(newStatus)) throw new Error(`Unknown status "${newStatus}".`)
+  if (!['In repair', 'Lost/stolen', 'Retired'].includes(newStatus)) throw new Error('Use the Assign or Return action to change a device assignment.')
+  notes = requiredReason(notes)
   const a = db.prepare(`SELECT * FROM assets WHERE id = ?`).get(id)
   if (!a) throw new Error('Asset not found.')
   if (a.status === newStatus) throw new Error(`Asset is already "${newStatus}".`)
   // Retired -> Assigned must go through In stock; enforced because assign() only
   // accepts "In stock". Returning to In stock from any state is allowed here only
   // via the explicit "Return to stock" path below.
-  if (['In repair', 'Lost/stolen', 'Retired'].includes(newStatus) && !(notes && notes.trim())) {
-    throw new Error(`A note is required when marking an asset "${newStatus}".`)
-  }
   const tx = db.transaction(() => {
     closeOpenAssignment(id, date)
     db.prepare(`UPDATE assets SET status = ?, assignee = NULL, assignee_email = NULL, updated_at = ? WHERE id = ?`)
@@ -525,7 +661,7 @@ function changeStatus(id, newStatus, { notes, date } = {}) {
       jamf.recordAssetChange({
         assetId: id, serial: a.serial, action: 'REMOVE',
         previousUserName: a.assignee, previousUserEmail: a.assignee_email,
-        reason: notes || `Status changed to ${newStatus}`, actor,
+        reason: notes || `Status changed to ${newStatus}`, actor: getActor(),
         appStatus: newStatus, city: a.city, country: a.country
       })
     }
@@ -536,6 +672,7 @@ function changeStatus(id, newStatus, { notes, date } = {}) {
 // Move something back to "In stock" (e.g. out of repair). Allowed from any
 // non-stock state; this is the only door back toward "Assigned".
 function returnToStock(id, { notes } = {}) {
+  notes = requiredReason(notes)
   const a = db.prepare(`SELECT * FROM assets WHERE id = ?`).get(id)
   if (!a) throw new Error('Asset not found.')
   if (a.status === 'In stock') throw new Error('Asset is already in stock.')
@@ -571,31 +708,33 @@ function confirmJamfOnlyImport(rows) {
   const applyOne = db.transaction((device) => {
     const id = createAsset({
       serial: device.serial,
-      type: 'Laptop',
+      type: 'MacBook',
       management_system: 'None',
       make_model: device.model || '',
       city: '',
       country: '',
       onboard_date: '',
-      notes: assetNote
+      notes: assetNote, reason: closeReason
     })
-    importAssign(id, {
-      assignee: device.user_name,
-      assignee_email: device.user_email,
+    const assignment = jamfImportAssignment(device)
+    if (assignment.mode === 'assign-new') importAssign(id, {
+      assignee: assignment.assignee,
+      assignee_email: assignment.email,
       assigned_date: importDate,
       notes: assignmentNote
-    })
+    }, { allowEmailOnly: true, dateSource: 'Import date', reason: closeReason })
     editAsset(id, { management_system: 'Jamf' }, closeReason)
     const notification = findNotification.get(device.serial)
     if (notification) {
       db.prepare(`UPDATE jamf_notifications SET asset_id = ? WHERE id = ?`).run(id, notification.id)
-      jamf.closeNotification(notification.id, closeReason, actor)
+      jamf.closeNotification(notification.id, closeReason, getActor())
     }
+    return assignment.mode
   })
 
   for (const row of requested) {
     const serial = String(row?.serial || '').trim()
-    if (!serial || row.mode !== 'assign-new') {
+    if (!serial || !['assign-new', 'stock-new'].includes(row.mode)) {
       if (row?.mode === 'error') review++
       else skipped++
       continue
@@ -603,14 +742,9 @@ function confirmJamfOnlyImport(rows) {
     if (findAsset.get(serial)) { skipped++; continue }
     const device = findDevice.get(serial)
     if (!device) { skipped++; continue }
-    if (!String(device.user_name || '').trim() || !String(device.user_email || '').trim()) {
-      review++
-      continue
-    }
     try {
-      applyOne(device)
+      if (applyOne(device) === 'assign-new') assigned++
       created++
-      assigned++
     } catch (_error) {
       skipped++
     }
@@ -646,7 +780,8 @@ function createJamfOnlyAsset(notificationId, data = {}) {
   const apply = db.transaction(() => {
     const id = createAsset({
       serial: notification.serial,
-      type: data.type || 'Laptop',
+      reason: closeReason,
+      type: data.type || 'MacBook',
       management_system: 'None',
       make_model: String(data.make_model || '').trim(),
       city: String(data.city || '').trim(),
@@ -658,15 +793,15 @@ function createJamfOnlyAsset(notificationId, data = {}) {
       importAssign(id, {
         assignee,
         assignee_email: email,
-        assigned_date: data.assigned_date || importDate,
-        notes: String(data.assignment_notes || '').trim() || 'Imported from Jamf; original assignment date unavailable.'
-      })
+        assigned_date: data.assigned_date,
+        notes: String(data.assignment_notes || '').trim() || (data.assigned_date ? 'Handover date recorded during Jamf import.' : 'Imported from Jamf; original assignment date unavailable.')
+      }, { reason: closeReason })
     }
     if (managementSystem !== 'None') {
       editAsset(id, { management_system: managementSystem }, closeReason)
     }
     db.prepare(`UPDATE jamf_notifications SET asset_id = ? WHERE id = ?`).run(id, notification.id)
-    jamf.closeNotification(notification.id, closeReason, actor)
+    jamf.closeNotification(notification.id, closeReason, getActor())
     return id
   })
 
@@ -675,9 +810,9 @@ function createJamfOnlyAsset(notificationId, data = {}) {
 
 module.exports = {
   STATUSES, ACTIVE_STATUSES, TYPES, MANAGEMENT_SYSTEMS, today,
-  init, setActor, getActor,
-  listAssets, listFacets, counts, getAsset, previewJamfOnlyImport,
-  createAsset, editAsset,
+  init, setActor, getActor, withActor: (name, fn) => requestActor.run(name, fn), recordDownload, downloadActivity,
+  listAssets, registerRows, listFacets, counts, getAsset, previewJamfOnlyImport,
+  createAsset, editAsset, saveAssetEdit,
   assign, importAssign, editCurrentAssignment, returnAsset, changeStatus, returnToStock,
   confirmJamfOnlyImport, createJamfOnlyAsset,
   _db: () => db

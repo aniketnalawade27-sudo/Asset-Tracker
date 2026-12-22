@@ -2,7 +2,7 @@
 
 const { ipcMain, dialog, app, shell } = require('electron')
 const path = require('path')
-const fs = require('fs')
+const { saveSnapshot } = require('./backup')
 const db = require('./db')
 const excel = require('./excel')
 const jamf = require('./jamf')
@@ -23,12 +23,12 @@ function registerHandlers(getWin) {
 
     listAssets: (f) => db.listAssets(f || {}),
     listFacets: () => db.listFacets(),
+    downloadActivity: () => db.downloadActivity(),
     counts: (filters) => db.counts(filters || {}),
     getAsset: (id) => db.getAsset(id),
 
     createAsset: (data) => ({ id: db.createAsset(data) }),
-    editAsset: ({ id, fields, reason }) => { db.editAsset(id, fields, reason); return { ok: true } },
-    editCurrentAssignment: ({ id, data, reason }) => { db.editCurrentAssignment(id, data, reason); return { ok: true } },
+    saveAssetEdit: data => db.saveAssetEdit(data),
 
     assign: ({ id, data }) => { db.assign(id, data); return { ok: true } },
     returnAsset: ({ id, data }) => { db.returnAsset(id, data); return { ok: true } },
@@ -39,6 +39,7 @@ function registerHandlers(getWin) {
     intuneReview: () => intune.review(),
     syncIntune: () => intune.sync(),
     importIntune: data => intune.confirm(data),
+    closeIntuneNotification: data => intune.closeNotification(data),
     listJamfNotifications: (filters) => jamf.listNotifications(filters || {}),
     getJamfNotification: (id) => jamf.getNotification(id),
     closeJamfNotification: ({ id, reason }) => jamf.closeNotification(id, reason, db.getActor()),
@@ -108,6 +109,7 @@ function registerHandlers(getWin) {
       })
       if (canceled || !filePath) return { canceled: true }
       const res = excel.exportRegister(filePath, filters || {})
+      db.recordDownload('Asset register', res.count)
       shell.showItemInFolder(filePath)
       return { filePath, ...res }
     },
@@ -120,21 +122,20 @@ function registerHandlers(getWin) {
       })
       if (canceled || !filePath) return { canceled: true }
       const res = excel.exportHistory(filePath)
+      db.recordDownload('Assignment history', res.count)
       shell.showItemInFolder(filePath)
       return { filePath, ...res }
     },
 
     backup: async () => {
-      const src = path.join(app.getPath('userData'), 'asset-tracker.db')
       const { canceled, filePath } = await dialog.showSaveDialog(win(), {
         title: 'Back up database',
         defaultPath: `assetflow-backup-${db.today()}.db`,
         filters: [{ name: 'Database', extensions: ['db'] }]
       })
       if (canceled || !filePath) return { canceled: true }
-      // Checkpoint WAL so the copied file is fully self-contained.
-      try { db._db().pragma('wal_checkpoint(TRUNCATE)') } catch (_) {}
-      fs.copyFileSync(src, filePath)
+      const count = await saveSnapshot(db._db().name, filePath)
+      db.recordDownload('Database backup', count)
       shell.showItemInFolder(filePath)
       return { filePath }
     }

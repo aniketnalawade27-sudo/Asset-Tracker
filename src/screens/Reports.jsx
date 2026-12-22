@@ -11,10 +11,12 @@ export default function Reports({ meta, rev }) {
   const [filters, setFilters] = useState(EMPTY)
   const [matchCount, setMatchCount] = useState(null)
   const [busy, setBusy] = useState('')
+  const [activity, setActivity] = useState([])
 
   useEffect(() => {
     api.counts().then(setCounts)
     api.listFacets().then(setFacets)
+    api.downloadActivity().then(setActivity).catch(e => toast(e.message))
   }, [rev])
 
   // Live count of assets matching the current filters.
@@ -32,7 +34,10 @@ export default function Reports({ meta, rev }) {
     setBusy(key)
     try {
       const res = await fn()
-      if (!res.canceled) toast(`${label} saved (${res.count ?? ''} rows)`)
+      if (!res.canceled) {
+        toast(res.count == null ? label + ' saved' : `${label} saved (${res.count} rows)`)
+        setActivity(await api.downloadActivity())
+      }
     } catch (e) { toast(e.message) }
     setBusy('')
   }
@@ -120,6 +125,10 @@ export default function Reports({ meta, rev }) {
         </div>
       </div>
 
+      <h3>Recent download activity</h3>
+      <div className="table-frame"><table><thead><tr><th>Time (UTC)</th><th>Engineer</th><th>Download</th><th>Records</th></tr></thead>
+        <tbody>{activity.map(a => <tr key={a.id}><td>{a.at}</td><td>{a.actor}</td><td>{a.kind}</td><td>{a.record_count}</td></tr>)}</tbody></table>
+        {!activity.length && <div className="empty">No downloads recorded yet.</div>}</div>
       <p className="muted" style={{ fontSize: 12, marginTop: 14 }}>
         Database location: <span className="mono">{meta.dbPath}</span>
       </p>

@@ -406,7 +406,7 @@ function upsertGeneralNotification(kind, asset, device, runId, checkedAt) {
     return existing.id
   }
 
-  return db.prepare(`
+  const notificationId = db.prepare(`
     INSERT INTO jamf_notifications (
       kind, serial, asset_id, severity, title, detail, current_state,
       app_status, app_user_name, app_user_email,
@@ -419,6 +419,9 @@ function upsertGeneralNotification(kind, asset, device, runId, checkedAt) {
     device ? 1 : 0, device?.user_name || null, device?.user_email || null,
     city, country, checkedAt, checkedAt, runId
   ).lastInsertRowid
+  db.prepare(`INSERT INTO audit_log(asset_id,serial,actor,action,field,new_value,at)
+    VALUES (?,?,'Jamf sync','opened Jamf notification','reason',?,?)`).run(asset?.id || null, serial, definition.detail, checkedAt)
+  return notificationId
 }
 
 function runSyncFromDevices(rawDevices, { source = 'Manual', actor = 'admin' } = {}) {
@@ -549,6 +552,8 @@ function runSyncFromDevices(rawDevices, { source = 'Manual', actor = 'admin' } =
 
       archiveResolvedNotifications(startedAt)
 
+      db.prepare(`INSERT INTO audit_log(actor,action,field,new_value,at) VALUES (?,'Jamf sync','reason',?,?)`)
+        .run(actor, 'Refreshed Mac inventory to compare Jamf and AssetFlow assignments.', startedAt)
       const openCount = db.prepare(
         `SELECT COUNT(*) count FROM jamf_notifications WHERE status = 'Open'`
       ).get().count
@@ -569,9 +574,16 @@ function runSyncFromDevices(rawDevices, { source = 'Manual', actor = 'admin' } =
   return getOverview()
 }
 
-async function runConfiguredSync(actor) {
-  const result = await jamfClient.fetchInventory()
-  return runSyncFromDevices(result.devices, { source: result.source || 'Manual', actor })
+let configuredSync
+function runConfiguredSync(actor) {
+  if (!configuredSync) {
+    configuredSync = require('./dailySchedule').trackAttempt(db, 'Jamf', async () => {
+      const result = await jamfClient.fetchInventory()
+      runSyncFromDevices(result.devices, { source: result.source || 'Manual', actor })
+    }).then(getOverview)
+      .finally(() => { configuredSync = null })
+  }
+  return configuredSync
 }
 
 function getOverview() {
@@ -596,7 +608,8 @@ function getOverview() {
       label: config.label,
       missing: config.missing || []
     },
-    schedule: 'Daily',
+    schedule: require('./dailySchedule').scheduleLabel(),
+    health: require('./dailySchedule').syncHealth(db, 'Jamf', lastSync?.completed_at),
     lastSync,
     deviceCount,
     openCount: counts.open_count || 0,

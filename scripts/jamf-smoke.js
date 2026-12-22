@@ -13,11 +13,11 @@ function assert(condition, message) {
 }
 
 function asset(serial, status = 'In stock', user = null, email = null) {
-  const id = db.createAsset({
-    serial, type: 'Laptop', make_model: 'MacBook Pro', city: 'London', country: 'United Kingdom'
+  const id = db.createAsset({ reason: 'Register fixture device',
+    serial, type: 'MacBook', make_model: 'MacBook Pro', city: 'London', country: 'United Kingdom'
   })
   if (status === 'Assigned') {
-    db.assign(id, { assignee: user, assignee_email: email, assigned_date: '2026-07-10' })
+    db.assign(id, { notes: 'Fixture handover', assignee: user, assignee_email: email, assigned_date: '2026-07-10' })
   }
   db._db().prepare(`UPDATE assets SET management_system = 'Jamf' WHERE id = ?`).run(id)
   return db._db().prepare(`SELECT * FROM assets WHERE id = ?`).get(id)
@@ -75,14 +75,15 @@ app.whenReady().then(() => {
     asset('STOCK-1')
     asset('STOCK-ABSENT-1')
     asset('MISSING-1', 'Assigned', 'Carl Diaz', 'carl@example.com')
-    const nonJamfId = db.createAsset({
-      serial: 'NOT-JAMF-1', type: 'Laptop', make_model: 'Windows Laptop', city: 'London', country: 'United Kingdom'
+    const nonJamfId = db.createAsset({ reason: 'Register fixture device',
+      serial: 'NOT-JAMF-1', type: 'Windows Laptop', make_model: 'Windows Laptop', city: 'London', country: 'United Kingdom'
     })
     db.assign(nonJamfId, {
+      notes: 'Fixture handover',
       assignee: 'Casey Wood', assignee_email: 'casey@example.com', assigned_date: '2026-07-10'
     })
     const returning = asset('RETURN-1', 'Assigned', 'Taylor Green', 'taylor@example.com')
-    db.returnAsset(returning.id, { return_date: '2026-07-11' })
+    db.returnAsset(returning.id, { notes: 'Fixture handover', return_date: '2026-07-11' })
     assert(db._db().prepare(`SELECT COUNT(*) count FROM jamf_change_requests WHERE serial = 'RETURN-1' AND action = 'REMOVE'`).get().count === 1,
       'returning a Jamf-managed Mac creates one removal verification')
 
@@ -148,20 +149,35 @@ app.whenReady().then(() => {
 
     jamf.runSyncFromDevices([
       ...devices,
-      { serial: 'JAMF-INCOMPLETE-1', model: 'MacBook Air', userName: 'No Email User' }
+      { serial: 'BULK-NAME', userName: 'No Email User' },
+      { serial: 'BULK-EMAIL', userEmail: 'only@example.test' },
+      { serial: 'BULK-STOCK', userName: '  ' }
     ], { source: 'Smoke import preview', actor: db.getActor() })
     const importPreview = db.previewJamfOnlyImport()
-    assert(importPreview.newCount === 1 && importPreview.reviewCount === 1,
-      'Jamf-only preview separates complete and incomplete assignment records')
-    assert(importPreview.missingLocationCount === 2,
+    assert(importPreview.newCount === 4 && importPreview.assignCount === 3 && importPreview.stockCount === 1 &&
+      importPreview.rows.find(r => r.serial === 'BULK-STOCK').date === '', 'preview distinguishes assigned and stock Macs')
+    assert(importPreview.missingLocationCount === 4,
       'Jamf-only preview warns about every imported record without a location')
     importPreview.rows.find((row) => row.serial === 'JAMF-ONLY-1').assignee = 'Changed in browser'
     const importResult = db.confirmJamfOnlyImport(importPreview.rows)
-    assert(importResult.created === 1 && importResult.assigned === 1 && importResult.review === 1,
-      'Jamf-only import creates and assigns only the complete record')
+    assert(importResult.created === 4 && importResult.assigned === 3 && !importResult.review && !importResult.skipped,
+      'missing identity fields do not skip Jamf-only Macs')
+    for (const [serial, name, email] of [['BULK-NAME','No Email User',''],['BULK-EMAIL','','only@example.test'],['BULK-STOCK','','']]) {
+      const a = db.listAssets({search:serial}).rows[0]
+      const assigned = !!(name || email)
+      assert(a.status === (assigned ? 'Assigned' : 'In stock') && (a.assignee || '') === name &&
+        (a.assignee_email || '') === email && db.getAsset(a.id).history.length === Number(assigned),
+        'bulk import preserves assignment fields and history for ' + serial)
+      assert(db._db().prepare("SELECT status FROM jamf_notifications WHERE serial=? AND kind='jamf_only'").get(serial).status === 'Closed',
+        'successful bulk import closes notification for ' + serial)
+    }
+    assert(db.confirmJamfOnlyImport(importPreview.rows).created === 0, 'repeat confirmation does not duplicate assets')
     const imported = db._db().prepare(`SELECT * FROM assets WHERE serial = 'JAMF-ONLY-1'`).get()
     assert(imported.status === 'Assigned' && imported.management_system === 'Jamf',
       'imported Jamf-only Mac is assigned and marked Jamf-managed')
+    assert(db.getAsset(imported.id).history[0].date_source === 'Import date', 'bulk Jamf uses import date')
+    assert(db.getAsset(imported.id).audit.some(e=>e.action==='assignment import reason' && e.new_value.includes('Jamf inventory')), 'assignment audit identifies Jamf import')
+    assert(db._db().prepare("SELECT 1 FROM audit_log WHERE action='Jamf sync' AND field='reason' AND length(new_value)>0").get(), 'sync records comparison reason')
     assert(imported.assignee === 'Morgan Reed' && imported.assignee_email === 'morgan@example.com',
       'import uses the current Jamf snapshot instead of editable preview values')
     assert(imported.city == null && imported.country == null,
@@ -229,7 +245,7 @@ app.whenReady().then(() => {
       WHERE serial = 'JAMF-INCOMPLETE-1' AND kind = 'jamf_only' AND status = 'Open'
     `).get()
     const manualResult = db.createJamfOnlyAsset(manualNotification.id, {
-      type: 'Laptop', management_system: 'Jamf', make_model: 'Reviewed MacBook Air',
+      type: 'MacBook', management_system: 'Jamf', make_model: 'Reviewed MacBook Air',
       city: 'Pune', country: 'India', onboard_date: '2026-07-01', notes: 'Reviewed before adding.',
       assign_now: true,
       assignee: 'No Email User', assignee_email: 'provided@example.com', assigned_date: '2026-07-15',
@@ -256,7 +272,7 @@ app.whenReady().then(() => {
       WHERE serial = 'JAMF-UNASSIGNED-1' AND kind = 'jamf_only' AND status = 'Open'
     `).get()
     const unassignedResult = db.createJamfOnlyAsset(unassignedNotification.id, {
-      type: 'Laptop', management_system: 'Jamf', make_model: 'Reviewed unassigned Mac',
+      type: 'MacBook', management_system: 'Jamf', make_model: 'Reviewed unassigned Mac',
       city: 'London', country: 'United Kingdom', assign_now: false
     })
     const unassignedAsset = db._db().prepare(`SELECT * FROM assets WHERE id = ?`).get(unassignedResult.id)
@@ -264,12 +280,13 @@ app.whenReady().then(() => {
       'reviewed Jamf-only Mac without a user can be added in stock')
 
     const superseded = asset('SUPERSEDED-1', 'Assigned', 'First User', 'first@example.com')
-    db.returnAsset(superseded.id, { return_date: '2026-07-20' })
+    db.returnAsset(superseded.id, { notes: 'Fixture handover', return_date: '2026-07-20' })
     const staleRemoval = db._db().prepare(`
       SELECT * FROM jamf_change_requests
       WHERE serial = 'SUPERSEDED-1' AND action = 'REMOVE' ORDER BY id DESC LIMIT 1
     `).get()
     db.assign(superseded.id, {
+      notes: 'Fixture reassignment',
       assignee: 'Current User', assignee_email: 'current@example.com', assigned_date: '2026-07-21'
     })
     assert(db._db().prepare(`SELECT closed_at FROM jamf_change_requests WHERE id = ?`).get(staleRemoval.id).closed_at,

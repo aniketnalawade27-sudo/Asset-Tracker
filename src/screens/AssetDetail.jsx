@@ -98,6 +98,7 @@ export default function AssetDetail({ meta, id, rev, onBack, onChanged }) {
         currentAssignment={data.history.find((h) => !h.return_date)}
         meta={meta}
         onClose={() => setAction(null)}
+        onReload={async () => { await load(); setAction(null) }}
         onDone={done}
       />}
     </div>
@@ -105,7 +106,9 @@ export default function AssetDetail({ meta, id, rev, onBack, onChanged }) {
 }
 
 // ---------------------------------------------------------------------------
-function ActionModal({ action, asset, currentAssignment, meta, onClose, onDone }) {
+function ActionModal({ action, asset: displayedAsset, currentAssignment: displayedAssignment, meta, onClose, onDone, onReload }) {
+  const [{ asset, currentAssignment }] = useState(() => ({ asset: displayedAsset, currentAssignment: displayedAssignment }))
+  const [conflict, setConflict] = useState(false)
   const [assignee, setAssignee] = useState('')
   const [email, setEmail] = useState('')
   const [date, setDate] = useState(meta.today)
@@ -149,12 +152,12 @@ function ActionModal({ action, asset, currentAssignment, meta, onClose, onDone }
         <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="user@company.com" /></div>
       <div className="field"><label>Assignment date</label>
         <input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
-      <div className="field"><label>Notes (optional)</label>
+      <div className="field"><label>Reason for change *</label>
         <input value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
       {err && <div className="err">{err}</div>}
       <div className="modal-actions">
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" disabled={busy}
+        <button className="primary" disabled={busy || !notes.trim()}
           onClick={() => run(() => api.assign(asset.id, { assignee, assignee_email: email, assigned_date: date, notes }), 'Asset assigned')}>Assign</button>
       </div>
     </Modal>
@@ -164,12 +167,12 @@ function ActionModal({ action, asset, currentAssignment, meta, onClose, onDone }
     <Modal title="Return asset" subtitle={`Currently with ${asset.assignee || '—'}`} onClose={onClose}>
       <div className="field"><label>Return date</label>
         <input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
-      <div className="field"><label>Notes (optional)</label>
+      <div className="field"><label>Reason for change *</label>
         <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Condition, reason, etc." /></div>
       {err && <div className="err">{err}</div>}
       <div className="modal-actions">
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" disabled={busy}
+        <button className="primary" disabled={busy || !notes.trim()}
           onClick={() => run(() => api.returnAsset(asset.id, { return_date: date, notes }), 'Asset returned to stock')}>Return to stock</button>
       </div>
     </Modal>
@@ -177,12 +180,12 @@ function ActionModal({ action, asset, currentAssignment, meta, onClose, onDone }
 
   if (action === 'stock') return (
     <Modal title="Return to stock" subtitle={`Move "${asset.status}" asset back to available stock`} onClose={onClose}>
-      <div className="field"><label>Notes (optional)</label>
+      <div className="field"><label>Reason for change *</label>
         <input autoFocus value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
       {err && <div className="err">{err}</div>}
       <div className="modal-actions">
         <button onClick={onClose}>Cancel</button>
-        <button className="primary" disabled={busy}
+        <button className="primary" disabled={busy || !notes.trim()}
           onClick={() => run(() => api.returnToStock(asset.id, { notes }), 'Asset back in stock')}>Confirm</button>
       </div>
     </Modal>
@@ -196,7 +199,7 @@ function ActionModal({ action, asset, currentAssignment, meta, onClose, onDone }
       {err && <div className="err">{err}</div>}
       <div className="modal-actions">
         <button onClick={onClose}>Cancel</button>
-        <button className={status === 'Retired' || status === 'Lost/stolen' ? 'danger' : 'primary'} disabled={busy}
+        <button className={status === 'Retired' || status === 'Lost/stolen' ? 'danger' : 'primary'} disabled={busy || !notes.trim()}
           onClick={() => run(() => api.changeStatus(asset.id, status, { notes }), successMsg)}>{label}</button>
       </div>
     </Modal>
@@ -242,15 +245,26 @@ function ActionModal({ action, asset, currentAssignment, meta, onClose, onDone }
       <div className="field"><label>Reason for change *</label>
         <textarea rows={3} value={editReason} onChange={(e) => setEditReason(e.target.value)}
           placeholder="Why are you making this change?" /></div>
-      {err && <div className="err">{err}</div>}
+      {err && <div className="err" role="alert">{err}</div>}
+      {conflict && <div className="inline-alert" role="alert">This device changed after you opened it. Nothing from your edit was saved.
+        Your draft is still in the form. Reload the device to discard it and review the saved changes.</div>}
       <div className="modal-actions">
-        <button onClick={onClose}>Cancel</button>
-        <button className="primary" disabled={busy || !editChanged}
-          onClick={() => run(async () => {
-            if (!editReason.trim()) throw new Error('Please enter a reason for making these changes.')
-            await api.editAsset(asset.id, edit, editReason)
-            if (asset.status === 'Assigned') await api.editCurrentAssignment(asset.id, assignmentEdit, editReason)
-          }, 'Asset updated')}>Save changes</button>
+        <button disabled={busy} onClick={onClose}>Cancel</button>
+        {conflict ? <button className="primary" disabled={busy} onClick={async () => {
+          setBusy(true)
+          try { await onReload() } catch (e) { setErr(e.message); setBusy(false) }
+        }}>Discard draft and reload</button> :
+        <button className="primary" disabled={busy || !editChanged || !editReason.trim()}
+          onClick={async () => {
+            setErr(''); setBusy(true)
+            try {
+              const fields = Object.fromEntries(Object.entries(edit).filter(([k,v]) => text(v) !== text(asset[k])))
+              const result = await api.saveAssetEdit({ id: asset.id, revision: asset.edit_revision, fields,
+                assignment: assignmentEditChanged ? assignmentEdit : null, reason: editReason })
+              if (result.conflict) { setConflict(true); setBusy(false); return }
+              onDone('Asset updated')
+            } catch (e) { setErr(e.message); setBusy(false) }
+          }}>Save changes</button>}
       </div>
     </Modal>
   )

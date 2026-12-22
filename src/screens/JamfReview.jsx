@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { api } from '../api.js'
 import { Modal, useToast } from '../components.jsx'
+import { ReviewHeader, ReviewTabs, ReviewTable, StateBadge, NotificationDetails, displayTime, value } from './ReviewLayout.jsx'
 
 const KIND_LABELS = {
   change_verification: 'AssetFlow change',
@@ -11,11 +12,7 @@ const KIND_LABELS = {
   management_source_mismatch: 'Management source'
 }
 
-function value(primary, secondary) {
-  if (!primary && !secondary) return <span className="muted">Not available</span>
-  return <>{primary || <span className="muted">No user</span>}
-    {secondary && <span className="subvalue">{secondary}</span>}</>
-}
+
 
 function jamfAssignment(present, name, email) {
   if (present === 0) return <span className="muted">Not in Jamf</span>
@@ -23,21 +20,7 @@ function jamfAssignment(present, name, email) {
   return value(name, email)
 }
 
-function displayTime(timestamp) {
-  if (!timestamp) return 'Not synced'
-  const parsed = new Date(timestamp.replace(' ', 'T') + 'Z')
-  if (Number.isNaN(parsed.getTime())) return timestamp
-  return parsed.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
-}
 
-function StateBadge({ state }) {
-  const className = state === 'Action required'
-    ? 'sync-state action'
-    : state === 'Awaiting sync'
-        ? 'sync-state waiting'
-        : 'sync-state quiet'
-  return <span className={className}>{state}</span>
-}
 
 export default function JamfReview({ rev, onOpenAsset, onReviewJamfOnlyAsset, onChanged }) {
   const [tab, setTab] = useState('review')
@@ -87,6 +70,7 @@ export default function JamfReview({ rev, onOpenAsset, onReviewJamfOnlyAsset, on
       toast('Jamf sync completed')
     } catch (err) {
       setError(err.message)
+      await loadOverview().catch(() => {})
     } finally {
       setBusy(false)
     }
@@ -124,7 +108,7 @@ export default function JamfReview({ rev, onOpenAsset, onReviewJamfOnlyAsset, on
       setImportPreview(null)
       await refreshAll()
       const reviewText = result.review ? `; ${result.review} still need review` : ''
-      toast(`${result.created} Jamf Mac${result.created === 1 ? '' : 's'} imported and assigned${reviewText}`)
+      toast(`${result.created} imported: ${result.assigned} assigned, ${result.created - result.assigned} in stock${reviewText}${result.skipped ? '; ' + result.skipped + ' skipped' : ''}`)
     } catch (err) {
       setError(err.message)
     } finally {
@@ -135,31 +119,16 @@ export default function JamfReview({ rev, onOpenAsset, onReviewJamfOnlyAsset, on
   if (!overview) return <p className="muted">Loading...</p>
 
   return (
-    <div>
-      <div className="page-heading jamf-heading">
-        <div>
-          <h1>Jamf review</h1>
-          <p>{overview.lastSync
-            ? `Latest inventory checked ${displayTime(overview.lastSync.completed_at)}`
-            : 'No Jamf inventory has been checked yet'}</p>
-        </div>
-        <div className="heading-actions">
+    <div className={!importPreview && tab === 'review' ? 'review-queue' : undefined}>
+      <ReviewHeader provider="Jamf" synced={overview.lastSync?.completed_at} health={overview.health} connection={overview.connection.label}
+        schedule={overview.schedule} count={overview.deviceCount} open={overview.openCount} action={overview.actionCount}>
           <button disabled={busy || importing || !overview.lastSync} onClick={previewJamfImport}>
             Import Jamf-only Macs
           </button>
           <button className="primary" disabled={busy || importing || !overview.connection.ready} onClick={sync}>
             {busy ? 'Working...' : 'Sync Jamf'}
           </button>
-        </div>
-      </div>
-
-      <div className="integration-strip">
-        <div><span>Connection</span><strong>{overview.connection.label}</strong></div>
-        <div><span>Schedule</span><strong>{overview.schedule}</strong></div>
-        <div><span>Jamf devices</span><strong>{overview.deviceCount}</strong></div>
-        <div><span>Open review</span><strong>{overview.openCount}</strong></div>
-        <div><span>Action required</span><strong className={overview.actionCount ? 'danger-text' : ''}>{overview.actionCount}</strong></div>
-      </div>
+      </ReviewHeader>
       {error && <div className="inline-alert">{error}</div>}
 
       {importPreview ? <JamfImportPreview
@@ -167,14 +136,7 @@ export default function JamfReview({ rev, onOpenAsset, onReviewJamfOnlyAsset, on
         importing={importing}
         onCancel={() => setImportPreview(null)}
         onConfirm={confirmJamfImport}
-      /> : <><div className="view-tabs" role="tablist">
-        <button className={tab === 'review' ? 'active' : ''} onClick={() => setTab('review')}>
-          Review queue <span>{overview.openCount}</span>
-        </button>
-        <button className={tab === 'summary' ? 'active' : ''} onClick={() => setTab('summary')}>
-          Manager summary <span>{summary.rows.length}</span>
-        </button>
-      </div>
+      /> : <><ReviewTabs tab={tab} select={setTab} open={overview.openCount} summary={summary.rows.length} />
 
       {tab === 'review' ? <>
         <div className="toolbar jamf-toolbar">
@@ -205,18 +167,7 @@ export default function JamfReview({ rev, onOpenAsset, onReviewJamfOnlyAsset, on
           </select>
         </div>
 
-        <div className="table-frame">
-          <table className="jamf-table">
-            <thead><tr>
-              <th>Device</th>
-              <th>Review item</th>
-              <th>AssetFlow assignment</th>
-              <th>Jamf assignment</th>
-              <th>Location</th>
-              <th>Last checked</th>
-              <th aria-label="Actions" />
-            </tr></thead>
-            <tbody>
+        <ReviewTable provider="Jamf" empty={!data.rows.length}>
               {data.rows.map((row) => <tr key={row.id}>
                 <td>{row.asset_id
                   ? <button type="button" className="asset-serial-link mono strong"
@@ -241,10 +192,7 @@ export default function JamfReview({ rev, onOpenAsset, onReviewJamfOnlyAsset, on
                 <td>{displayTime(row.last_checked_at)}</td>
                 <td className="row-action"><button className="sm" onClick={() => { setError(''); setSelectedId(row.id) }}>Review</button></td>
               </tr>)}
-            </tbody>
-          </table>
-          {data.rows.length === 0 && <div className="empty">No notifications match these filters.</div>}
-        </div>
+        </ReviewTable>
       </> : <ManagerSummary summary={summary} />}</>}
 
       {selectedId && <NotificationModal
@@ -272,7 +220,8 @@ function JamfImportPreview({ preview, importing, onCancel, onConfirm }) {
         </div>
       </div>
       <p className="import-counts">
-        <span className="pill-ok">{preview.newCount} new + assign</span>
+        <span className="pill-ok">{preview.assignCount} assigned</span>
+        <span>{preview.stockCount} in stock</span>
         {preview.missingLocationCount > 0 && <span className="pill-warn">· {preview.missingLocationCount} without location</span>}
         {preview.errorCount > 0 && <span className="pill-bad">· {preview.errorCount} with problems (skipped)</span>}
       </p>
@@ -291,9 +240,10 @@ function JamfImportPreview({ preview, importing, onCancel, onConfirm }) {
                 : <span className="muted">—</span>}</td>
               <td>{row.assignee || <span className="muted">—</span>}
                 {row.email && <div className="subvalue">{row.email}</div>}</td>
-              <td>{row.date || <span className="muted">today</span>}</td>
+              <td>{row.date || <span className="muted">—</span>}</td>
               <td>{row.mode === 'assign-new'
                 ? <span className="pill-ok">create &amp; assign</span>
+                : row.mode === 'stock-new' ? <span className="pill-ok">add in stock</span>
                 : <span className="pill-bad">{row.problems.join(', ')}</span>}</td>
             </tr>)}
           </tbody>
@@ -316,34 +266,15 @@ function NotificationModal({
 }) {
   if (!detail) return <Modal title="Review notification" onClose={onClose}><p className="muted">Loading...</p></Modal>
   const item = detail.notification
-  const jamfHasNoAssignee = item.jamf_present !== 0 && !item.jamf_user_name && !item.jamf_user_email
   return (
     <Modal title={item.title} subtitle={`Serial ${item.serial}`} onClose={onClose}>
-      <StateBadge state={item.current_state} />
-      <p className="notification-detail">{item.detail}</p>
-
-      <div className="comparison-grid">
-        <div>
-          <span>AssetFlow</span>
-          <strong>{item.app_user_name || item.app_status || 'Not available'}</strong>
-          <small>{item.app_user_email || 'No email'}</small>
-        </div>
-        <div>
-          <span>Jamf</span>
-          <strong>{item.jamf_present === 0
-            ? 'Not in Jamf'
-            : (jamfHasNoAssignee ? 'No assignee, but present in Jamf' : (item.jamf_user_name || 'No assigned user'))}</strong>
-          {!jamfHasNoAssignee && <small>{item.jamf_user_email || 'No email'}</small>}
-        </div>
-      </div>
-
-      <dl className="review-meta">
-        <dt>Location</dt><dd>{[item.city, item.country].filter(Boolean).join(', ') || 'Not available'}</dd>
-        <dt>First seen</dt><dd>{displayTime(item.first_seen_at)}</dd>
-        <dt>Last checked</dt><dd>{displayTime(item.last_checked_at)}</dd>
+      <NotificationDetails provider="Jamf" state={item.current_state} description={item.detail}
+        assetName={item.app_user_name || item.app_status} assetEmail={item.app_user_email}
+        present={item.jamf_present !== 0} name={item.jamf_user_name} email={item.jamf_user_email}
+        city={item.city} country={item.country} firstSeen={item.first_seen_at} lastChecked={item.last_checked_at}>
         {detail.change && <><dt>Changed by</dt><dd>{detail.change.changed_by}</dd>
           <dt>Change reason</dt><dd>{detail.change.reason}</dd></>}
-      </dl>
+      </NotificationDetails>
 
       {item.status === 'Open' ? <>
         <div className="field close-reason"><label>Reason for closing *</label>
